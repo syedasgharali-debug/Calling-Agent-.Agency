@@ -33,7 +33,7 @@ const samples: Sample[] = [
     id: 'real-estate',
     industry: 'Real Estate',
     scenario: 'Booking a property viewing for a downtown loft.',
-    greeting: "Absolutely, I'd love to help you schedule a walkthrough. We actually have an open slot this Saturday at 2:00 PM for that gorgeous downtown loft. Would that time work well for your schedule?",
+    greeting: "Hello! I would love to help you schedule a walkthrough. We have an open slot this Saturday at 2:00 PM for that gorgeous downtown loft. Would that time work well for your schedule?",
     prompt: "You are Sarah, an elite property consultant for CallingAgent Loft Realty. A potential client is calling to book a viewing for a downtown loft listed at $1.2M. Be professional, sophisticated, and warm. Ask for their preferred viewing slot and contact details. Greet the caller naturally, prioritizing helpful scheduling.",
     icon: Building2,
     voiceName: 'Aoede',
@@ -56,7 +56,7 @@ const samples: Sample[] = [
     id: 'healthcare',
     industry: 'Healthcare',
     scenario: 'Scheduling a follow-up appointment with a specialist.',
-    greeting: "Hello, thank you for reaching out. Let me check Dr. Aris's calendar for your cardiology follow-up. I see a slot available next Tuesday morning. Do you have your insurance provider card handy?",
+    greeting: "Hello, thank you for reaching out to CallingAgent Health. Let me check Dr. Aris's calendar for your cardiology follow-up. I see an opening next Tuesday morning. Do you have your insurance provider card ready?",
     prompt: "You are David, a medical coordinator at CallingAgent Health. You are helping a patient schedule a follow-up appointment with Dr. Aris, a cardiologist. Be warm, calm, reassuring, and patient. Avoid making direct medical claims. Focus on scheduling and collecting insurance data.",
     icon: Stethoscope,
     voiceName: 'Fenrir',
@@ -79,7 +79,7 @@ const samples: Sample[] = [
     id: 'hospitality',
     industry: 'Hospitality',
     scenario: 'Making a dinner reservation and checking allergy options.',
-    greeting: "Buonasera! Welcome to CallingAgent Bistro. I'd be absolutely delighted to secure a table for you this weekend. How many guests will be joining us for dinner?",
+    greeting: "Welcome to CallingAgent Bistro! I would be delighted to reserve a table for you this weekend. How many guests will be joining us for dinner?",
     prompt: "You are Marco, the head host at CallingAgent Bistro. A customer wants to make a dinner reservation for 4 people this Saturday. Be enthusiastic, welcoming, and highly conversational. Greet with Italian hospitality. Mention our custom gluten-free menu when asked.",
     icon: Utensils,
     voiceName: 'Puck',
@@ -102,7 +102,7 @@ const samples: Sample[] = [
     id: 'logistics',
     industry: 'Logistics',
     scenario: 'Automated status check for an international shipment.',
-    greeting: "Hello. Let me pull up that shipment record for you right now. I see your package from Singapore to New York is currently in transit and cleared customs smoothly. It's on track for delivery this Thursday.",
+    greeting: "Hello! Let me pull up that shipment record for you right now. I see your package from Singapore to New York is currently in transit and cleared customs smoothly. It's on track for delivery this Thursday.",
     prompt: "You are the CallingAgent Global Logistics assistant. You help customers track international shipments. Be efficient, direct, confident, and highly clear. Greet naturally and assist with package query updates.",
     icon: Truck,
     voiceName: 'Kore',
@@ -125,7 +125,7 @@ const samples: Sample[] = [
     id: 'support',
     industry: 'Support',
     scenario: 'Resolving a billing inquiry for a SaaS subscription.',
-    greeting: "Hi there, thank you for calling support. I understand there was a discrepancy on your latest Pro subscription invoice. Let me take a look at your account statement and get this squared away for you.",
+    greeting: "Hi there! Thank you for calling customer support. I understand you have a question regarding your latest Pro subscription invoice. Let me take a look at your account statement and get this squared away for you.",
     prompt: "You are Chloe from CallingAgent SaaS Support. You are helping a customer with a billing inquiry regarding their 'Pro' plan subscription. Be exceptionally patient, warm, and helpful. Offer a retention discount instead of direct cancellation if appropriate.",
     icon: Headset,
     voiceName: 'Aoede',
@@ -148,7 +148,7 @@ const samples: Sample[] = [
     id: 'finance',
     industry: 'Financial Services',
     scenario: 'Flagging fraudulent activity and disputes on a debit card.',
-    greeting: "Hello, thank you for reaching out to security services. I've flagged that suspicious transaction of forty-five dollars on your debit card. Let's lock this down to secure your account and issue a replacement virtual card immediately.",
+    greeting: "Hello, thank you for reaching out to security services. I have flagged that suspicious transaction of forty-five dollars on your account. Let's secure your card and issue a replacement virtual card immediately.",
     prompt: "You are John, a senior fraud investigator at CallingAgent Capital. A customer is calling to dispute an unrecognized charge. Be completely calm, serious, highly secure, reassuring, and professional. Greet and immediately coordinate card safety.",
     icon: CreditCard,
     voiceName: 'Charon',
@@ -216,6 +216,15 @@ const VoiceSamples: React.FC<VoiceSamplesProps> = ({ theme = 'dark' }) => {
     }
   };
 
+  // Strip TTS-specific prosody markers (vocal bursts and backchannels) before browser speech synthesis
+  const cleanTextForBrowser = (rawText: string): string => {
+    return rawText
+      .replace(/<[^>]*>/g, '') // Strip XML-like vocal bursts: <gasp>, <sigh>, <laugh>
+      .replace(/\|[^|]*\|/g, '') // Strip backchannel symbols: |mhm|, |yeah|
+      .replace(/\s+/g, ' ') // Collapse spaces
+      .trim();
+  };
+
   // Browser synthesis fallback with exceptionally premium voice selection (Google Natural / Local HQ)
   const speakWithBrowserFallback = (text: string, voiceName: string): Promise<void> => {
     return new Promise((resolve) => {
@@ -224,7 +233,8 @@ const VoiceSamples: React.FC<VoiceSamplesProps> = ({ theme = 'dark' }) => {
         return;
       }
       window.speechSynthesis.cancel();
-      const utterance = new SpeechSynthesisUtterance(text);
+      const cleaned = cleanTextForBrowser(text);
+      const utterance = new SpeechSynthesisUtterance(cleaned);
       
       const selectBestVoice = () => {
         const voices = window.speechSynthesis.getVoices();

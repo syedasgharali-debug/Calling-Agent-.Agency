@@ -1,12 +1,14 @@
 import React from 'react';
 import { Sparkles } from 'lucide-react';
 import { motion } from 'motion/react';
+import { View } from '../App';
 
 interface AboutViewProps {
+  onNavigate?: (view: View) => void;
   theme?: 'dark' | 'light';
 }
 
-const AboutView: React.FC<AboutViewProps> = ({ theme = 'dark' }) => {
+const AboutView: React.FC<AboutViewProps> = ({ onNavigate, theme = 'dark' }) => {
   const containerVariants = {
     hidden: { opacity: 0 },
     visible: {

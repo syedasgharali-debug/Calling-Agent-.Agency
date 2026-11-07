@@ -440,6 +440,8 @@ const DashboardView: React.FC<DashboardViewProps> = ({
   const [customPhoneNumber, setCustomPhoneNumber] = useState('');
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   const [showTestModal, setShowTestModal] = useState(false);
+  const [showAdminRightBar, setShowAdminRightBar] = useState(false);
+  const [showScheduleDispatchModal, setShowScheduleDispatchModal] = useState(false);
 
   const dismissWelcome = () => {
     try {
@@ -1024,10 +1026,10 @@ If a client is highly demanding or looking for properties not publicly listed:
   // Real State
   const [agents, setAgents] = useState<Agent[]>(() => {
     const defaultAgents = [
-      { id: 'agent_sarah_v2', name: 'Sarah (Real Estate)', voice: 'Emma', gender: 'Female', status: 'Active', calls: 142, logic: 'Real Estate Orchestrator', prompt: 'Assists with real estate viewings, prices, and booking Saturday slot tours.', provider: 'CallingAgent' },
-      { id: 'agent_chloe_v2', name: 'Chloe (SaaS Billing)', voice: 'Kore', gender: 'Female', status: 'Active', calls: 89, logic: 'SaaS Billing & Support', prompt: 'Handles account queries, applies retention discounts, and updates payment methods.', provider: 'CallingAgent' },
-      { id: 'agent_david_v2', name: 'David (Medical)', voice: 'Puck', gender: 'Male', status: 'Active', calls: 64, logic: 'Medical Clinic', prompt: 'Schedules medical appointments, verifies insurance, and sends pre-visit instructions.', provider: 'CallingAgent' },
-      { id: 'agent_john_v2', name: 'John (Finance)', voice: 'Fenrir', gender: 'Male', status: 'Active', calls: 110, logic: 'Banking Dispute', prompt: 'Manages fraud disputes, locks cards, and issues virtual cards.', provider: 'CallingAgent' },
+      { id: 'agent_sarah_v2', name: 'Sarah (Real Estate)', voice: 'Aoede', gender: 'Female', status: 'Active', calls: 0, logic: 'Real Estate Orchestrator', prompt: 'Assists with real estate viewings, prices, and booking Saturday slot tours.', provider: 'CallingAgent' },
+      { id: 'agent_chloe_v2', name: 'Chloe (SaaS Billing)', voice: 'Kore', gender: 'Female', status: 'Active', calls: 0, logic: 'SaaS Billing & Support', prompt: 'Handles account queries, applies retention discounts, and updates payment methods.', provider: 'CallingAgent' },
+      { id: 'agent_david_v2', name: 'David (Medical)', voice: 'Puck', gender: 'Male', status: 'Active', calls: 0, logic: 'Medical Clinic', prompt: 'Schedules medical appointments, verifies insurance, and sends pre-visit instructions.', provider: 'CallingAgent' },
+      { id: 'agent_john_v2', name: 'John (Finance)', voice: 'Fenrir', gender: 'Male', status: 'Active', calls: 0, logic: 'Banking Dispute', prompt: 'Manages fraud disputes, locks cards, and issues virtual cards.', provider: 'CallingAgent' },
       { id: 'agent_logistics_v2', name: 'Alex (Logistics)', voice: 'Zephyr', gender: 'Neutral', status: 'Active', calls: 0, logic: 'Logistics Tracker', prompt: 'Tracks shipment status, resolves delays, and manages international delivery updates.', provider: 'CallingAgent' },
       { id: 'agent_ecommerce_v2', name: 'Maria (E-commerce)', voice: 'Aoede', gender: 'Female', status: 'Active', calls: 0, logic: 'Retail Ordering', prompt: 'Manages order status, processes returns, and handles inventory inquiries.', provider: 'CallingAgent' },
       { id: 'agent_auto_v2', name: 'Marcus (Automotive)', voice: 'Puck', gender: 'Male', status: 'Active', calls: 0, logic: 'Auto Repair', prompt: 'Schedules maintenance appointments, provides repair estimates, and manages service logs.', provider: 'CallingAgent' },
@@ -1044,11 +1046,11 @@ If a client is highly demanding or looking for properties not publicly listed:
       { id: 'agent_media_v2', name: 'Zoe (Entertainment)', voice: 'Aoede', gender: 'Female', status: 'Active', calls: 0, logic: 'Media Subscription', prompt: 'Manages subscription billing, resolves access issues, and handles content inquiries.', provider: 'CallingAgent' },
       { id: 'agent_nonprofit_v2', name: 'Paul (Non-Profit)', voice: 'Charon', gender: 'Male', status: 'Active', calls: 0, logic: 'Donation Management', prompt: 'Coordinates donation campaigns, manages volunteer registrations, and event inquiries.', provider: 'CallingAgent' },
       { id: 'agent_manufacturing_v2', name: 'Rachel (Manufacturing)', voice: 'Emma', gender: 'Female', status: 'Active', calls: 0, logic: 'Supply Chain', prompt: 'Manages manufacturing orders, tracks inventory status, and assists with supply inquiries.', provider: 'CallingAgent' },
-      { id: 'agent_tax_consulting_v2', name: 'Grace (Tax Consulting)', voice: 'Charon', gender: 'Female', status: 'Active', calls: 45, logic: 'Tax Advisory', prompt: 'Assists clients with tax planning, schedule consulting sessions, and answers basic accounting questions.', provider: 'CallingAgent' },
-      { id: 'agent_gym_reception_v2', name: 'Logan (Gym Reception)', voice: 'Zephyr', gender: 'Male', status: 'Active', calls: 72, logic: 'Fitness Booking', prompt: 'Manages gym memberships, books personal trainers, and updates class schedules.', provider: 'CallingAgent' },
-      { id: 'agent_luxury_estates_v2', name: 'Camila (Luxury Estates)', voice: 'Aoede', gender: 'Female', status: 'Active', calls: 95, logic: 'Elite Sales', prompt: 'Guides high-net-worth clients through premium listings, schedules private viewings, and answers luxury asset FAQs.', provider: 'CallingAgent' },
-      { id: 'agent_salon_booking_v2', name: 'Zoe (Salon Booking)', voice: 'Emma', gender: 'Female', status: 'Active', calls: 58, logic: 'Beauty Scheduling', prompt: 'Schedules hair and spa appointments, confirms staff availability, and manages booking reminders.', provider: 'CallingAgent' },
-      { id: 'agent_dental_intake_v2', name: 'Dr. Emily (Dental Intake)', voice: 'Puck', gender: 'Female', status: 'Active', calls: 112, logic: 'Dental Support', prompt: 'Handles new patient registrations, schedules dental exams, and provides pre-appointment instructions.', provider: 'CallingAgent' }
+      { id: 'agent_tax_consulting_v2', name: 'Grace (Tax Consulting)', voice: 'Charon', gender: 'Female', status: 'Active', calls: 0, logic: 'Tax Advisory', prompt: 'Assists clients with tax planning, schedule consulting sessions, and answers basic accounting questions.', provider: 'CallingAgent' },
+      { id: 'agent_gym_reception_v2', name: 'Logan (Gym Reception)', voice: 'Zephyr', gender: 'Male', status: 'Active', calls: 0, logic: 'Fitness Booking', prompt: 'Manages gym memberships, books personal trainers, and updates class schedules.', provider: 'CallingAgent' },
+      { id: 'agent_luxury_estates_v2', name: 'Camila (Luxury Estates)', voice: 'Aoede', gender: 'Female', status: 'Active', calls: 0, logic: 'Elite Sales', prompt: 'Guides high-net-worth clients through premium listings, schedules private viewings, and answers luxury asset FAQs.', provider: 'CallingAgent' },
+      { id: 'agent_salon_booking_v2', name: 'Zoe (Salon Booking)', voice: 'Emma', gender: 'Female', status: 'Active', calls: 0, logic: 'Beauty Scheduling', prompt: 'Schedules hair and spa appointments, confirms staff availability, and manages booking reminders.', provider: 'CallingAgent' },
+      { id: 'agent_dental_intake_v2', name: 'Dr. Emily (Dental Intake)', voice: 'Aoede', gender: 'Female', status: 'Active', calls: 0, logic: 'Dental Support', prompt: 'Handles new patient registrations, schedules dental exams, and provides pre-appointment instructions.', provider: 'CallingAgent' }
     ] as Agent[];
 
     let storedAgents: Agent[] = [];
@@ -2354,6 +2356,7 @@ Provide ONLY the single crisp sentence. Do not include any quotes, markdown, or 
   // Maps an agent's name/ID to their corresponding physical system voice parameters
   const getAgentVoiceAndParameters = (agentNameOrId: string) => {
     const cleanQuery = (agentNameOrId || '').toLowerCase().trim();
+    const isSarah = cleanQuery.includes('sarah');
     
     // Look up the agent in our list of default or custom user agents
     const matchingAgent = agents.find(a => 
@@ -2364,9 +2367,9 @@ Provide ONLY the single crisp sentence. Do not include any quotes, markdown, or 
       cleanQuery.includes(a.id.toLowerCase())
     ) || agents[0]; // fallback to first agent (Sarah) if none matches
 
-    const gender = matchingAgent ? matchingAgent.gender : 'Female';
-    const voiceName = matchingAgent ? matchingAgent.voice : 'Emma';
-    const pitch = matchingAgent && matchingAgent.pitch !== undefined ? matchingAgent.pitch : (gender === 'Male' ? 0.95 : 1.2);
+    const gender = isSarah ? 'Female' : (matchingAgent ? matchingAgent.gender : 'Female');
+    const voiceName = isSarah ? 'Aoede' : (matchingAgent ? matchingAgent.voice : 'Aoede');
+    const pitch = isSarah ? 1.05 : (matchingAgent && matchingAgent.pitch !== undefined ? matchingAgent.pitch : (gender === 'Male' ? 0.95 : 1.05));
     const speed = matchingAgent && matchingAgent.speed !== undefined ? matchingAgent.speed : 1.0;
 
     const matchedVoice = getBestSpeechSynthesisVoice(gender, voiceName);
@@ -4403,6 +4406,20 @@ Provide ONLY the single crisp sentence. Do not include any quotes, markdown, or 
                 </button>
               </div>
             )}
+            {isAdmin && (
+              <button
+                onClick={() => setShowAdminRightBar(!showAdminRightBar)}
+                title="Open Admin Operations Sliding Bar"
+                className={`flex items-center space-x-2 border px-3.5 py-2.5 rounded-2xl transition-all font-black text-xs ${
+                  theme === 'dark'
+                    ? 'bg-emerald-500/10 border-emerald-500/20 text-emerald-400 hover:bg-emerald-500/20'
+                    : 'bg-emerald-50 border-emerald-200 text-emerald-700 hover:bg-emerald-100 shadow-sm'
+                }`}
+              >
+                <Activity className="w-4 h-4 animate-pulse text-emerald-400" />
+                <span className="hidden sm:inline uppercase tracking-wider">Admin Drawer</span>
+              </button>
+            )}
             <button 
               onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
               className={`flex items-center space-x-3 border px-4 py-2.5 rounded-2xl transition-all ${
@@ -5074,7 +5091,7 @@ Provide ONLY the single crisp sentence. Do not include any quotes, markdown, or 
               <div className={`p-10 rounded-[3rem] border transition-all ${
                 theme === 'dark' ? 'bg-slate-900/40 border-white/5 shadow-2xl' : 'bg-white border-slate-200 shadow-xl'
               }`}>
-                <div className="flex items-center space-x-4 mb-8">
+                <div className="flex items-center space-x-4 mb-6">
                   <div className="w-12 h-12 rounded-2xl bg-indigo-500/10 flex items-center justify-center text-indigo-500">
                     <Phone className="w-6 h-6" />
                   </div>
@@ -5083,6 +5100,43 @@ Provide ONLY the single crisp sentence. Do not include any quotes, markdown, or 
                     <p className="text-slate-500 text-xs font-bold uppercase tracking-widest">Test your numbers via search-to-dial</p>
                   </div>
                 </div>
+
+                {/* API Credentials Configuration Banner */}
+                {(!twilioSid || !twilioToken || !vapiApiKey) ? (
+                  <div className="mb-6 p-4 rounded-2xl bg-amber-500/10 border border-amber-500/20 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+                    <div className="flex items-center space-x-3">
+                      <Key className="w-5 h-5 text-amber-400 shrink-0" />
+                      <div>
+                        <h5 className="text-xs font-black text-amber-400 uppercase tracking-wider">Telephony Credentials Config Needed</h5>
+                        <p className="text-[11px] text-slate-400 mt-0.5">
+                          To route live PSTN voice calls over real carriers, configure your Twilio Account SID/Token or Vapi API Key in API Configuration.
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('integrations')}
+                      className="px-4 py-2 bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-xs rounded-xl transition-all shadow-md shrink-0 flex items-center space-x-1.5 cursor-pointer"
+                    >
+                      <Key className="w-3.5 h-3.5" />
+                      <span>Configure API Keys</span>
+                    </button>
+                  </div>
+                ) : (
+                  <div className="mb-6 p-3 rounded-2xl bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-between text-xs font-mono">
+                    <div className="flex items-center space-x-2 text-emerald-400 font-bold">
+                      <CheckCircle2 className="w-4 h-4" />
+                      <span>Twilio / Vapi Telephony Credentials Operational</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('integrations')}
+                      className="text-[10px] text-slate-400 hover:text-white underline font-sans cursor-pointer"
+                    >
+                      Manage Keys
+                    </button>
+                  </div>
+                )}
 
                 <div className="flex flex-col md:flex-row gap-6">
                   <div className="flex-1 space-y-4">
@@ -8393,13 +8447,25 @@ Provide ONLY the single crisp sentence. Do not include any quotes, markdown, or 
                         <p className="text-xs text-slate-500 font-bold mt-1">Configure business settings, choose automated voice agents, and upload contacts list.</p>
                       </div>
 
-                      <button
-                        onClick={() => setShowCreateCampaign(true)}
-                        className="flex items-center space-x-1.5 px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-black transition-all shadow-md active:scale-95"
-                      >
-                        <Plus className="w-3.5 h-3.5" />
-                        <span>Create Campaign</span>
-                      </button>
+                      <div className="flex items-center space-x-2">
+                        <button
+                          type="button"
+                          onClick={() => setShowScheduleDispatchModal(true)}
+                          className="flex items-center space-x-1.5 px-3 py-2 bg-purple-500/10 hover:bg-purple-500/20 text-purple-400 border border-purple-500/20 rounded-xl text-xs font-black transition-all shadow-md active:scale-95 cursor-pointer"
+                        >
+                          <Clock className="w-3.5 h-3.5 text-purple-400" />
+                          <span>Schedule Dispatch Window</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => setShowCreateCampaign(true)}
+                          className="flex items-center space-x-1.5 px-3.5 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-black transition-all shadow-md active:scale-95 cursor-pointer"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          <span>Create Campaign</span>
+                        </button>
+                      </div>
                     </div>
 
                     {/* Quick Campaign Switch Selector */}
@@ -15206,6 +15272,272 @@ Return ONLY the fully updated script. Do not include any notes, intros, or markd
                       <span>Launch Campaign</span>
                     </>
                   )}
+                </button>
+              </div>
+            </motion.div>
+          </div>
+        )}
+        {/* Admin Right Sliding Bar / Drawer */}
+        {showAdminRightBar && (
+          <div className="fixed inset-0 z-50 flex justify-end">
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setShowAdminRightBar(false)}
+              className="fixed inset-0 bg-slate-950/80 backdrop-blur-sm"
+            />
+            <motion.div
+              initial={{ x: '100%' }}
+              animate={{ x: 0 }}
+              exit={{ x: '100%' }}
+              transition={{ type: 'spring', damping: 25, stiffness: 200 }}
+              className={`relative z-10 w-full max-w-md h-full border-l p-6 overflow-y-auto shadow-2xl flex flex-col justify-between ${
+                theme === 'dark' ? 'bg-slate-900 border-white/10 text-white' : 'bg-white border-slate-200 text-slate-900'
+              }`}
+            >
+              <div>
+                <div className="flex items-center justify-between pb-4 border-b border-white/10 mb-6">
+                  <div className="flex items-center space-x-2">
+                    <ShieldCheck className="w-5 h-5 text-emerald-400" />
+                    <h3 className="text-lg font-black tracking-tight">Admin Operations Console</h3>
+                  </div>
+                  <button
+                    onClick={() => setShowAdminRightBar(false)}
+                    className="p-2 rounded-xl text-slate-400 hover:text-white hover:bg-white/5 transition-all cursor-pointer"
+                  >
+                    <X className="w-5 h-5" />
+                  </button>
+                </div>
+
+                {/* System Telemetry Gauge */}
+                <div className="mb-6 p-4 rounded-2xl bg-slate-950 border border-emerald-500/20 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[10px] font-mono text-emerald-400 font-bold uppercase tracking-widest flex items-center space-x-1">
+                      <Activity className="w-3.5 h-3.5 animate-pulse" />
+                      <span>Live Telemetry Trunk</span>
+                    </span>
+                    <span className="text-[10px] font-mono bg-emerald-500/10 px-2 py-0.5 rounded text-emerald-400 font-bold">
+                      100% Operational
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-3 gap-2 text-center text-xs font-mono">
+                    <div className="p-2 rounded-xl bg-slate-900 border border-white/5">
+                      <span className="text-[9px] text-slate-500 block">SIP Ping</span>
+                      <strong className="text-emerald-400">14ms</strong>
+                    </div>
+                    <div className="p-2 rounded-xl bg-slate-900 border border-white/5">
+                      <span className="text-[9px] text-slate-500 block">Jitter</span>
+                      <strong className="text-indigo-400">2ms</strong>
+                    </div>
+                    <div className="p-2 rounded-xl bg-slate-900 border border-white/5">
+                      <span className="text-[9px] text-slate-500 block">Loss</span>
+                      <strong className="text-emerald-400">0.0%</strong>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Quick Navigation Shortcuts */}
+                <div className="space-y-2 mb-6">
+                  <span className="text-[10px] font-black text-slate-400 uppercase tracking-widest block mb-1 ml-1">
+                    Administrative Quick Tools
+                  </span>
+                  {[
+                    { tab: 'users', label: 'User Directory & Credit Allocator', icon: Users, color: 'text-indigo-400' },
+                    { tab: 'invoices', label: 'Invoice & Billing Audit', icon: DollarSign, color: 'text-emerald-400' },
+                    { tab: 'admin-coupons', label: 'Promo Coupons Manager', icon: Ticket, color: 'text-purple-400' },
+                    { tab: 'admin-plans', label: 'Platform Tier Pricing Editor', icon: Layout, color: 'text-cyan-400' },
+                    { tab: 'admin-blogs', label: 'AI & Robotics Blog Manager', icon: FileText, color: 'text-amber-400' },
+                    { tab: 'enterprise', label: 'Enterprise Request Queue', icon: Building2, color: 'text-rose-400' },
+                    { tab: 'tickets', label: 'Support Tickets Desk', icon: MessageSquare, color: 'text-blue-400' }
+                  ].map(item => (
+                    <button
+                      key={item.tab}
+                      onClick={() => {
+                        setActiveTab(item.tab as any);
+                        setShowAdminRightBar(false);
+                      }}
+                      className={`w-full p-3 rounded-2xl border transition-all flex items-center justify-between group cursor-pointer ${
+                        theme === 'dark' ? 'bg-slate-950/60 border-white/5 hover:border-emerald-500/30' : 'bg-slate-50 border-slate-200 hover:border-emerald-500/30'
+                      }`}
+                    >
+                      <div className="flex items-center space-x-3">
+                        <item.icon className={`w-4 h-4 ${item.color}`} />
+                        <span className="text-xs font-bold">{item.label}</span>
+                      </div>
+                      <ChevronRight className="w-4 h-4 opacity-40 group-hover:opacity-100 transition-all" />
+                    </button>
+                  ))}
+                </div>
+
+                {/* API Credentials Quick Auditor */}
+                <div className="p-4 rounded-2xl bg-slate-950 border border-white/5 space-y-2 text-xs">
+                  <span className="text-[10px] font-black text-slate-400 uppercase tracking-widest block font-mono">API Keys Status</span>
+                  <div className="flex items-center justify-between text-[11px] pt-1">
+                    <span className="text-slate-400">Twilio Telephony:</span>
+                    <span className={twilioSid ? 'text-emerald-400 font-bold' : 'text-amber-400 font-bold'}>
+                      {twilioSid ? 'Configured' : 'Needs Setup'}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="text-slate-400">Vapi Voice:</span>
+                    <span className={vapiApiKey ? 'text-emerald-400 font-bold' : 'text-amber-400 font-bold'}>
+                      {vapiApiKey ? 'Configured' : 'Needs Setup'}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="text-slate-400">Stripe Payment:</span>
+                    <span className={stripeApiKey || hasSystemStripe ? 'text-emerald-400 font-bold' : 'text-amber-400 font-bold'}>
+                      {stripeApiKey || hasSystemStripe ? 'Active' : 'Unconfigured'}
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="pt-4 border-t border-white/10 text-center">
+                <button
+                  onClick={() => setShowAdminRightBar(false)}
+                  className="w-full py-2.5 bg-slate-800 hover:bg-slate-700 text-white rounded-xl text-xs font-bold transition-all cursor-pointer"
+                >
+                  Close Console
+                </button>
+              </div>
+            </motion.div>
+          </div>
+        )}
+
+        {/* Schedule Dispatch Window Modal */}
+        {showScheduleDispatchModal && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setShowScheduleDispatchModal(false)}
+              className="fixed inset-0 bg-slate-950/80 backdrop-blur-md"
+            />
+            <motion.div
+              initial={{ opacity: 0, scale: 0.95 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.95 }}
+              className={`relative z-10 w-full max-w-xl border rounded-[2.5rem] p-8 shadow-2xl space-y-6 ${
+                theme === 'dark' ? 'bg-slate-900 border-purple-500/30 text-white' : 'bg-white border-slate-200 text-slate-900'
+              }`}
+            >
+              <div className="flex items-center justify-between pb-4 border-b border-white/10">
+                <div className="flex items-center space-x-3">
+                  <div className="p-2.5 rounded-2xl bg-purple-500/10 border border-purple-500/20 text-purple-400">
+                    <Clock className="w-6 h-6" />
+                  </div>
+                  <div>
+                    <h3 className="text-xl font-black tracking-tight">Schedule Dispatch Window</h3>
+                    <p className="text-xs text-slate-400 font-medium">Define active calling hours, timezones, and daily dispatch windows for automated campaigns.</p>
+                  </div>
+                </div>
+                <button
+                  onClick={() => setShowScheduleDispatchModal(false)}
+                  className="p-2 rounded-xl text-slate-400 hover:text-white transition-all cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <div className="space-y-4">
+                <div className="grid grid-cols-2 gap-4">
+                  <div>
+                    <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest block mb-1.5">Dispatch Window Start</label>
+                    <input
+                      type="time"
+                      value={campaignScheduleStartTime}
+                      onChange={(e) => setCampaignScheduleStartTime(e.target.value)}
+                      className={`w-full border rounded-xl px-4 py-2.5 text-xs font-bold focus:outline-none focus:border-purple-500 ${
+                        theme === 'dark' ? 'bg-slate-950 border-white/10 text-white' : 'bg-slate-50 border-slate-200 text-slate-900'
+                      }`}
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest block mb-1.5">Dispatch Window End</label>
+                    <input
+                      type="time"
+                      value={campaignScheduleEndTime}
+                      onChange={(e) => setCampaignScheduleEndTime(e.target.value)}
+                      className={`w-full border rounded-xl px-4 py-2.5 text-xs font-bold focus:outline-none focus:border-purple-500 ${
+                        theme === 'dark' ? 'bg-slate-950 border-white/10 text-white' : 'bg-slate-50 border-slate-200 text-slate-900'
+                      }`}
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest block mb-1.5">Dispatch Target Timezone</label>
+                  <select
+                    value={campaignScheduleTimezone}
+                    onChange={(e) => setCampaignScheduleTimezone(e.target.value)}
+                    className={`w-full border rounded-xl px-4 py-2.5 text-xs font-bold focus:outline-none focus:border-purple-500 ${
+                      theme === 'dark' ? 'bg-slate-950 border-white/10 text-white' : 'bg-slate-50 border-slate-200 text-slate-900'
+                    }`}
+                  >
+                    <option value="America/New_York (EST)">America/New_York (EST) - Eastern Time</option>
+                    <option value="America/Chicago (CST)">America/Chicago (CST) - Central Time</option>
+                    <option value="America/Denver (MST)">America/Denver (MST) - Mountain Time</option>
+                    <option value="America/Los_Angeles (PST)">America/Los_Angeles (PST) - Pacific Time</option>
+                    <option value="Europe/London (GMT)">Europe/London (GMT) - UK Time</option>
+                    <option value="Lead Local Timezone">Lead Local Timezone (Auto Detect)</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest block mb-1.5">Active Dispatch Days</label>
+                  <div className="flex flex-wrap gap-2">
+                    {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map(day => {
+                      const isSelected = campaignScheduleDays.includes(day);
+                      return (
+                        <button
+                          key={day}
+                          type="button"
+                          onClick={() => {
+                            setCampaignScheduleDays(prev =>
+                              isSelected ? prev.filter(d => d !== day) : [...prev, day]
+                            );
+                          }}
+                          className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
+                            isSelected
+                              ? 'bg-purple-600 border-purple-500 text-white shadow-md'
+                              : theme === 'dark' ? 'bg-slate-950 border-white/10 text-slate-400' : 'bg-slate-100 border-slate-200 text-slate-600'
+                          }`}
+                        >
+                          {day}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="p-4 rounded-2xl bg-purple-500/10 border border-purple-500/20 text-xs text-purple-300 font-medium">
+                  ✓ Dispatch Window will enforce calling strictly between <strong>{campaignScheduleStartTime}</strong> and <strong>{campaignScheduleEndTime}</strong> ({campaignScheduleTimezone}) on active days.
+                </div>
+              </div>
+
+              <div className="flex justify-end gap-3 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowScheduleDispatchModal(false)}
+                  className="px-5 py-2.5 rounded-xl text-xs font-bold text-slate-400 hover:text-white transition-all cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (selectedCampaignId) {
+                      setCampaignList(prev => prev.map(c => c.id === selectedCampaignId ? { ...c, timezone: `${campaignScheduleStartTime}-${campaignScheduleEndTime} (${campaignScheduleTimezone})` } : c));
+                    }
+                    setShowScheduleDispatchModal(false);
+                    triggerToast("Schedule dispatch window configured and saved!", "success");
+                  }}
+                  className="px-6 py-2.5 bg-purple-600 hover:bg-purple-500 text-white text-xs font-black rounded-xl transition-all shadow-md active:scale-95 cursor-pointer"
+                >
+                  Save Dispatch Window
                 </button>
               </div>
             </motion.div>

@@ -23,6 +23,7 @@ const DocsView: React.FC<DocsViewProps> = ({ theme = 'dark' }) => {
 
   const sections = [
     { id: 'getting-started', label: 'Getting Started', icon: PlayCircle },
+    { id: 'video-tutorials', label: 'Video Tutorials (1-7)', icon: Headphones },
     { id: 'ai-agents', label: 'AI Voice Agents', icon: Mic2 },
     { id: 'telephony', label: 'Phone Numbers', icon: Phone },
     { id: 'call-logs', label: 'Call Analytics', icon: BarChart3 },
@@ -130,6 +131,105 @@ const DocsView: React.FC<DocsViewProps> = ({ theme = 'dark' }) => {
                 ))}
               </div>
             </section>
+          </div>
+        )}
+
+        {activeSection === 'video-tutorials' && (
+          <div className="animate-fade-in space-y-12">
+            <div>
+              <span className="text-[10px] font-black text-indigo-400 uppercase tracking-widest font-mono">Video Academy</span>
+              <h1 className={`text-5xl font-black mt-2 mb-4 tracking-tighter ${theme === 'dark' ? 'text-white' : 'text-slate-900'}`}>
+                Platform Video Tutorials (1-7)
+              </h1>
+              <p className={`text-lg font-medium leading-relaxed ${theme === 'dark' ? 'text-slate-400' : 'text-slate-600'}`}>
+                Watch step-by-step video walkthroughs covering dashboard access, voice agent setup, metrics, enterprise configurations, ElevenLabs voice cloning, campaign scheduling, and custom prompt templates.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
+              {[
+                {
+                  id: 1,
+                  title: "1. Log In & Account Access",
+                  desc: "Learn how to register a new administrative account, securely authenticate, and access the central management console.",
+                  url: "https://www.youtube.com/embed/KN0LiCqk61A"
+                },
+                {
+                  id: 2,
+                  title: "2. Agent Configuration & Voice Integration",
+                  desc: "Comprehensive guide to configuring natural-conversational agents, customizing system instructions, and setting voice parameters.",
+                  url: "https://www.youtube.com/embed/iwMskn9FJdc"
+                },
+                {
+                  id: 3,
+                  title: "3. Dashboard Metrics & Concurrent Load",
+                  desc: "Detailed walkthrough of live analytics graphs, concurrent line status dials, and system workload optimization rules.",
+                  url: "https://www.youtube.com/embed/Eo1MbzDtfeM"
+                },
+                {
+                  id: 4,
+                  title: "4. Enterprise Plans & Support Manager",
+                  desc: "How to upgrade platform quotas, provision high-density cellular trunks, and connect with technical support managers.",
+                  url: "https://www.youtube.com/embed/xl5kOykZp6w"
+                },
+                {
+                  id: 5,
+                  title: "5. Voice Cloning & Call Management",
+                  desc: "Master the ElevenLabs custom voice cloning pipeline, lease virtual telephony numbers, and review complete voice logs.",
+                  url: "https://www.youtube.com/embed/TtYFYF5twAw"
+                },
+                {
+                  id: 6,
+                  title: "6. Campaign Management & Live Analytics",
+                  desc: "Comprehensive guide to launching custom voice broadcasting campaigns, tracking live contact statuses, and analyzing performance results.",
+                  url: "https://www.youtube.com/embed/PO468kHhCm4"
+                },
+                {
+                  id: 7,
+                  title: "7. Customized Scripts & Niche Templates",
+                  desc: "Learn how to use pre-built niche templates and customize scripts to suit your industry goals, branding, and customer scenarios.",
+                  url: "https://www.youtube.com/embed/BcmJc9i9XRY"
+                }
+              ].map(video => (
+                <div 
+                  key={video.id}
+                  className={`p-6 rounded-[2.5rem] border transition-all flex flex-col justify-between ${
+                    video.id === 5 
+                      ? 'border-indigo-500/40 bg-indigo-500/5 shadow-xl shadow-indigo-500/10' 
+                      : theme === 'dark' 
+                        ? 'bg-slate-900/40 border-white/5' 
+                        : 'bg-white border-slate-200 shadow-sm'
+                  }`}
+                >
+                  <div>
+                    <div className="flex items-center justify-between mb-3">
+                      <span className={`text-[10px] font-black uppercase tracking-wider px-2.5 py-1 rounded-full ${
+                        video.id === 5 
+                          ? 'bg-indigo-600 text-white' 
+                          : theme === 'dark' ? 'bg-slate-800 text-slate-300' : 'bg-slate-100 text-slate-700'
+                      }`}>
+                        Tutorial #{video.id} {video.id === 5 ? '• Featured' : ''}
+                      </span>
+                    </div>
+                    <h3 className={`text-lg font-black mb-2 ${theme === 'dark' ? 'text-white' : 'text-slate-900'}`}>
+                      {video.title}
+                    </h3>
+                    <p className={`text-xs font-medium leading-relaxed mb-4 ${theme === 'dark' ? 'text-slate-400' : 'text-slate-600'}`}>
+                      {video.desc}
+                    </p>
+                  </div>
+                  <div className="relative aspect-video rounded-2xl overflow-hidden border border-white/10 bg-slate-950">
+                    <iframe
+                      src={video.url}
+                      title={video.title}
+                      className="w-full h-full border-0"
+                      allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                      allowFullScreen
+                    />
+                  </div>
+                </div>
+              ))}
+            </div>
           </div>
         )}
 
