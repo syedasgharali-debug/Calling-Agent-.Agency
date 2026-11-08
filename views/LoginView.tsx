@@ -2,12 +2,13 @@ import React, { useState } from 'react';
 import { Shield, Lock, ArrowRight, UserCheck, Sparkles, CheckCircle2, Phone, Key, Globe } from 'lucide-react';
 
 interface LoginViewProps {
-  onLoginSuccess: (user: { email: string; role: 'admin' | 'customer'; name: string }) => void;
+  onLoginSuccess?: (user: { email: string; role: 'admin' | 'customer'; name: string }) => void;
+  onLogin?: (email: string, role: any, fallbackUser?: any) => Promise<void> | void;
   theme?: 'dark' | 'light';
   onNavigateHome?: () => void;
 }
 
-export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess, theme = 'dark', onNavigateHome }) => {
+export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess, onLogin, theme = 'dark', onNavigateHome }) => {
   const [email, setEmail] = useState('admin@callingagent.agency');
   const [password, setPassword] = useState('••••••••••••');
   const [role, setRole] = useState<'admin' | 'customer'>('admin');
@@ -20,11 +21,16 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess, theme = 'd
     setIsAuthenticating(true);
     setTimeout(() => {
       setIsAuthenticating(false);
-      onLoginSuccess({
+      const userObj = {
         email,
         role,
         name: name || (role === 'admin' ? 'Syed Asghar Kazmi' : 'Customer Account')
-      });
+      };
+      if (onLogin) {
+        onLogin(email, role, userObj);
+      } else if (onLoginSuccess) {
+        onLoginSuccess(userObj);
+      }
     }, 600);
   };
 
@@ -230,3 +236,5 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess, theme = 'd
     </div>
   );
 };
+
+export default LoginView;

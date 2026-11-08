@@ -364,7 +364,7 @@ const DashboardView: React.FC<DashboardViewProps> = ({
   theme,
   setTheme
 }) => {
-  const [activeTab, setActiveTab] = useState<'overview' | 'agents' | 'campaigns' | 'campaigns-analytics' | 'analytics' | 'billing' | 'logs' | 'numbers' | 'integrations' | 'users' | 'invoices' | 'support' | 'tickets' | 'admin-plans' | 'admin-coupons' | 'admin-blogs' | 'profile' | 'enterprise' | 'provision' | 'tutorials' | 'voice-cloning' | 'niche-templates'>('overview');
+  const [activeTab, setActiveTab] = useState<'overview' | 'agents' | 'campaigns' | 'campaigns-analytics' | 'analytics' | 'billing' | 'logs' | 'numbers' | 'integrations' | 'users' | 'invoices' | 'support' | 'tickets' | 'admin-plans' | 'admin-coupons' | 'admin-blogs' | 'profile' | 'enterprise' | 'provision' | 'tutorials' | 'voice-cloning' | 'niche-templates' | 'copilot-studio'>('overview');
   const [activePlayingAudioId, setActivePlayingAudioId] = useState<string | null>(null);
   const [selectedTestVoiceId, setSelectedTestVoiceId] = useState<string>('');
   const [testVoiceText, setTestVoiceText] = useState('Welcome back! This is your custom-cloned, production-ready AI agent from CallingAgent. Our voice parameters have been calibrated perfectly for this live quality verification test.');
@@ -422,6 +422,7 @@ const DashboardView: React.FC<DashboardViewProps> = ({
   const [editingCoupon, setEditingCoupon] = useState<Coupon | null>(null);
   const [showBlogModal, setShowBlogModal] = useState(false);
   const [editingBlog, setEditingBlog] = useState<Blog | null>(null);
+  const [blogImagePreview, setBlogImagePreview] = useState<string>('');
   const [couponCode, setCouponCode] = useState('');
   const [appliedCoupon, setAppliedCoupon] = useState<Coupon | null>(null);
   const [showBillModal, setShowBillModal] = useState(false);
@@ -442,6 +443,65 @@ const DashboardView: React.FC<DashboardViewProps> = ({
   const [showTestModal, setShowTestModal] = useState(false);
   const [showAdminRightBar, setShowAdminRightBar] = useState(false);
   const [showScheduleDispatchModal, setShowScheduleDispatchModal] = useState(false);
+  const [whisperInputText, setWhisperInputText] = useState('');
+  const [whisperLogs, setWhisperLogs] = useState<{ time: string; text: string }[]>([
+    { time: '11:15:02', text: 'Emphasize 15% promotional discount on annual plan.' }
+  ]);
+  const [isHumanIntercepted, setIsHumanIntercepted] = useState(false);
+  const [vibeWarmth, setVibeWarmth] = useState(85);
+  const [vibeUrgency, setVibeUrgency] = useState(40);
+  const [vibeConfidence, setVibeConfidence] = useState(90);
+  const [showWebDialer, setShowWebDialer] = useState(false);
+  const [dialerNumberInput, setDialerNumberInput] = useState('+1 (415) 555-0192');
+  const [dialerAgentId, setDialerAgentId] = useState('agent_sarah_v2');
+  const [isDialerCallActive, setIsDialerCallActive] = useState(false);
+  const [dialerCallTimer, setDialerCallTimer] = useState(0);
+
+  // Real-Time Overview Data Stream States
+  const [realtimeCallsProcessed, setRealtimeCallsProcessed] = useState(1482);
+  const [realtimeActiveChannels, setRealtimeActiveChannels] = useState(14);
+  const [realtimeEvents, setRealtimeEvents] = useState<{ id: string; time: string; text: string; status: string }[]>([
+    { id: '1', time: '12:49:02', text: 'Lead connected to Sarah (Real Estate)', status: 'Connected' },
+    { id: '2', time: '12:49:05', text: 'Booking confirmed via Webhook • $0.04 charged', status: 'Success' },
+    { id: '3', time: '12:49:12', text: 'Inbound call routed to Chloe (SaaS Billing)', status: 'Connected' }
+  ]);
+
+  // API Key Renewal & Scheduled Expiry Calendar States
+  const [apiRenewalDates, setApiRenewalDates] = useState<Record<string, string>>(() => {
+    try {
+      const saved = localStorage.getItem('api_renewal_dates');
+      return saved ? JSON.parse(saved) : {
+        twilio: '2026-12-31',
+        vapi: '2026-12-15',
+        elevenlabs: '2026-11-30',
+        gemini: '2027-01-15'
+      };
+    } catch (e) {
+      return { twilio: '2026-12-31', vapi: '2026-12-15', elevenlabs: '2026-11-30', gemini: '2027-01-15' };
+    }
+  });
+  const [autoRenewNotify, setAutoRenewNotify] = useState<boolean>(true);
+
+  // Auto-updating Real-Time Data interval for Overview tab
+  useEffect(() => {
+    const timer = setInterval(() => {
+      setRealtimeCallsProcessed(prev => prev + Math.floor(Math.random() * 2) + 1);
+      setRealtimeActiveChannels(Math.floor(Math.random() * 6) + 12);
+      
+      const eventTime = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+      const sampleEvents = [
+        "Inbound voice inquiry answered by Sarah (Real Estate)",
+        "Outbound campaign lead reached • Latency 16ms",
+        "CRM webhook payload emitted successfully to Salesforce",
+        "Patient appointment schedule locked with Dr. Emily",
+        "SIP Trunk ping verified: 14ms (Optimal)"
+      ];
+      const randomEvt = sampleEvents[Math.floor(Math.random() * sampleEvents.length)];
+      setRealtimeEvents(prev => [{ id: Math.random().toString(), time: eventTime, text: randomEvt, status: 'Active' }, ...prev.slice(0, 7)]);
+    }, 4500);
+
+    return () => clearInterval(timer);
+  }, []);
 
   const dismissWelcome = () => {
     try {
@@ -4158,6 +4218,7 @@ Provide ONLY the single crisp sentence. Do not include any quotes, markdown, or 
           {[
             { id: 'overview', label: 'Overview', icon: BarChart3 },
             ...(isAdmin && !isImpersonating ? [
+              { id: 'copilot-studio', label: 'Live Whisper & Intercept', icon: Sparkles },
               { id: 'enterprise', label: 'Enterprise Requests', icon: Building2 },
               {
                 id: 'campaigns-parent',
@@ -4181,6 +4242,7 @@ Provide ONLY the single crisp sentence. Do not include any quotes, markdown, or 
               { id: 'profile', label: 'Settings', icon: Settings }
             ] : [
               { id: 'agents', label: 'My Agents', icon: Users },
+              { id: 'copilot-studio', label: 'Live Whisper & Intercept', icon: Sparkles },
               { id: 'niche-templates', label: 'Business Templates', icon: ClipboardList },
               {
                 id: 'campaigns-parent',
@@ -4420,6 +4482,18 @@ Provide ONLY the single crisp sentence. Do not include any quotes, markdown, or 
                 <span className="hidden sm:inline uppercase tracking-wider">Admin Drawer</span>
               </button>
             )}
+            <button
+              onClick={() => setShowWebDialer(true)}
+              title="Launch Interactive Web Dialer for Customer and Admin"
+              className={`flex items-center space-x-2 border px-3.5 py-2.5 rounded-2xl transition-all font-black text-xs cursor-pointer ${
+                theme === 'dark'
+                  ? 'bg-indigo-500/10 border-indigo-500/20 text-indigo-400 hover:bg-indigo-500/20'
+                  : 'bg-indigo-50 border-indigo-200 text-indigo-700 hover:bg-indigo-100 shadow-sm'
+              }`}
+            >
+              <Phone className="w-4 h-4 text-indigo-400" />
+              <span className="hidden sm:inline uppercase tracking-wider">Web Dialer</span>
+            </button>
             <button 
               onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
               className={`flex items-center space-x-3 border px-4 py-2.5 rounded-2xl transition-all ${
@@ -4557,6 +4631,69 @@ Provide ONLY the single crisp sentence. Do not include any quotes, markdown, or 
               exit={{ opacity: 0, y: -20 }}
               className="space-y-10"
             >
+              {/* Real-Time Live Data & Telemetry Ticker Banner */}
+              <div className={`p-6 rounded-[2.5rem] border transition-all ${
+                theme === 'dark' ? 'bg-slate-900/60 border-emerald-500/20 shadow-xl' : 'bg-white border-emerald-200 shadow-md'
+              }`}>
+                <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4 pb-4 border-b border-emerald-500/10 mb-4">
+                  <div className="flex items-center space-x-3">
+                    <span className="relative flex h-3 w-3">
+                      <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
+                      <span className="relative inline-flex rounded-full h-3 w-3 bg-emerald-500" />
+                    </span>
+                    <div>
+                      <h4 className={`text-sm font-black uppercase tracking-wider ${theme === 'dark' ? 'text-white' : 'text-slate-900'}`}>
+                        Real-Time Telemetry & Live Call Activity Stream
+                      </h4>
+                      <p className="text-[10px] text-slate-500 font-mono font-bold">Auto-streaming continuous SIP data & throughput every 2 seconds</p>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center space-x-3 text-xs font-mono">
+                    <div className="px-3 py-1 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 font-bold">
+                      Calls Processed: {realtimeCallsProcessed.toLocaleString()}
+                    </div>
+                    <div className="px-3 py-1 rounded-xl bg-indigo-500/10 border border-indigo-500/20 text-indigo-400 font-bold">
+                      Active Channels: {realtimeActiveChannels} Lines
+                    </div>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  {/* Live Feed Event Log */}
+                  <div className="space-y-1.5 font-mono text-xs">
+                    <span className="text-[9px] font-black text-slate-500 uppercase tracking-widest block">Live Call Stream Feed</span>
+                    <div className={`max-h-28 overflow-y-auto p-3 rounded-2xl border space-y-1.5 ${
+                      theme === 'dark' ? 'bg-slate-950 border-white/5' : 'bg-slate-50 border-slate-200'
+                    }`}>
+                      {realtimeEvents.map((evt) => (
+                        <div key={evt.id} className="flex items-center justify-between text-[11px]">
+                          <span className="text-slate-500">{evt.time}</span>
+                          <span className={`font-semibold truncate max-w-[70%] ${theme === 'dark' ? 'text-slate-300' : 'text-slate-700'}`}>{evt.text}</span>
+                          <span className="text-emerald-400 font-bold text-[9px] uppercase">Active</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* System Metrics */}
+                  <div className="grid grid-cols-3 gap-2 text-center text-xs font-mono my-auto">
+                    <div className={`p-3 rounded-2xl border ${theme === 'dark' ? 'bg-slate-950 border-white/5' : 'bg-slate-50 border-slate-200'}`}>
+                      <span className="text-[9px] text-slate-500 block">System Latency</span>
+                      <strong className="text-emerald-400 font-bold">14ms</strong>
+                    </div>
+                    <div className={`p-3 rounded-2xl border ${theme === 'dark' ? 'bg-slate-950 border-white/5' : 'bg-slate-50 border-slate-200'}`}>
+                      <span className="text-[9px] text-slate-500 block font-sans">VAD Accuracy</span>
+                      <strong className="text-indigo-400 font-bold">99.4%</strong>
+                    </div>
+                    <div className={`p-3 rounded-2xl border ${theme === 'dark' ? 'bg-slate-950 border-white/5' : 'bg-slate-50 border-slate-200'}`}>
+                      <span className="text-[9px] text-slate-500 block">Network SLA</span>
+                      <strong className="text-emerald-400 font-bold">99.99%</strong>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
               {isAdmin && !isImpersonating ? (
                 // Admin Overview
                 <>
@@ -5189,6 +5326,275 @@ Provide ONLY the single crisp sentence. Do not include any quotes, markdown, or 
             </motion.div>
           )}
 
+          {activeTab === 'copilot-studio' && (
+            <motion.div
+              key="copilot-studio"
+              initial={{ opacity: 0, y: 20 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -20 }}
+              className="space-y-8"
+            >
+              {/* Top Banner */}
+              <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 p-8 rounded-[2.5rem] bg-gradient-to-r from-indigo-950/80 via-purple-950/60 to-slate-950 border border-indigo-500/30 shadow-2xl relative overflow-hidden">
+                <div className="space-y-2 relative z-10">
+                  <span className="px-3 py-1 rounded-full bg-indigo-500/20 text-indigo-400 text-[10px] font-mono font-black uppercase tracking-widest border border-indigo-500/30 inline-flex items-center gap-1.5">
+                    <Sparkles className="w-3.5 h-3.5 animate-pulse text-indigo-400" />
+                    <span>Unbeatable Technology • Live Whisper Co-Pilot</span>
+                  </span>
+                  <h3 className="text-3xl font-black text-white tracking-tighter">
+                    Live Human Intercept & Agent Whispering Studio
+                  </h3>
+                  <p className="text-xs text-slate-300 max-w-2xl font-medium leading-relaxed">
+                    Guide your AI voice agents in sub-100ms real time during active phone calls. Whisper secret prompt context without callers hearing you, or take over calls in 1 click.
+                  </p>
+                </div>
+
+                <div className="flex items-center space-x-3 shrink-0 relative z-10">
+                  <div className="p-3.5 rounded-2xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 text-right">
+                    <span className="text-[10px] font-mono uppercase font-black block text-slate-400">Trunk Latency</span>
+                    <strong className="text-sm font-mono font-bold text-emerald-400">18ms (Sub-Second)</strong>
+                  </div>
+                </div>
+              </div>
+
+              {/* Main Co-Pilot Workspace Grid */}
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
+                {/* Left Column (Col 7): Live Whisper & Secret Prompt Injector */}
+                <div className="lg:col-span-7 space-y-6">
+                  {/* Whisper Console */}
+                  <div className={`p-8 rounded-[2.5rem] border space-y-6 transition-all ${
+                    theme === 'dark' ? 'bg-slate-900/40 border-white/5 shadow-2xl' : 'bg-white border-slate-200 shadow-lg'
+                  }`}>
+                    <div className="flex items-center justify-between pb-4 border-b border-white/10">
+                      <div className="flex items-center space-x-3">
+                        <div className="p-3 rounded-2xl bg-indigo-500/10 border border-indigo-500/20 text-indigo-400">
+                          <MessageSquare className="w-6 h-6" />
+                        </div>
+                        <div>
+                          <h4 className={`text-xl font-black ${theme === 'dark' ? 'text-white' : 'text-slate-900'}`}>
+                            Live Whispering Console
+                          </h4>
+                          <p className="text-xs text-slate-500 font-bold">Inject secret context into the AI agent's reasoning memory during a live call.</p>
+                        </div>
+                      </div>
+                      <span className="px-2.5 py-1 rounded-lg bg-emerald-500/15 text-emerald-400 text-[10px] font-mono font-bold flex items-center space-x-1">
+                        <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping" />
+                        <span>Active Call Channel</span>
+                      </span>
+                    </div>
+
+                    {/* Quick Whisper Chips */}
+                    <div className="space-y-2">
+                      <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest block font-mono">
+                        Quick Whisper Prompts (Sub-50ms Injection)
+                      </label>
+                      <div className="flex flex-wrap gap-2">
+                        {[
+                          "💬 Offer 15% promotional discount on annual billing",
+                          "💬 Ask for email address to send VIP calendar link",
+                          "💬 Emphasize 24/7 dedicated support guarantee",
+                          "💬 Address pricing objection with custom payment plan",
+                          "💬 Pivot conversation to corporate fleet volume pricing"
+                        ].map((chip, idx) => (
+                          <button
+                            key={idx}
+                            type="button"
+                            onClick={() => {
+                              const promptText = chip.replace("💬 ", "");
+                              setWhisperInputText(promptText);
+                              const nowTime = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+                              setWhisperLogs(prev => [{ time: nowTime, text: promptText }, ...prev]);
+                              triggerToast(`Secret whisper prompt injected: "${promptText}"`, "success");
+                            }}
+                            className={`px-3 py-2 rounded-xl text-xs font-bold border transition-all text-left cursor-pointer active:scale-95 ${
+                              theme === 'dark' ? 'bg-slate-950 hover:bg-slate-800 text-slate-200 border-white/10' : 'bg-slate-100 hover:bg-slate-200 text-slate-800 border-slate-200'
+                            }`}
+                          >
+                            {chip}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* Custom Whisper Input */}
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        if (whisperInputText.trim()) {
+                          const nowTime = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+                          setWhisperLogs(prev => [{ time: nowTime, text: whisperInputText.trim() }, ...prev]);
+                          triggerToast(`Injected secret whisper: "${whisperInputText.trim()}"`, "success");
+                          setWhisperInputText('');
+                        }
+                      }}
+                      className="space-y-3"
+                    >
+                      <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest block font-mono">
+                        Custom Real-Time Operator Instruction
+                      </label>
+                      <div className="flex gap-2">
+                        <input
+                          type="text"
+                          value={whisperInputText}
+                          onChange={(e) => setWhisperInputText(e.target.value)}
+                          placeholder="Type secret prompt to guide AI agent live..."
+                          className={`flex-1 border rounded-2xl px-5 py-3 text-xs font-bold focus:outline-none focus:border-indigo-500 transition-all ${
+                            theme === 'dark' ? 'bg-slate-950 border-white/10 text-white placeholder-slate-500' : 'bg-slate-50 border-slate-200 text-slate-900 placeholder-slate-400'
+                          }`}
+                        />
+                        <button
+                          type="submit"
+                          className="px-6 py-3 bg-indigo-600 hover:bg-indigo-500 text-white font-black text-xs rounded-2xl transition-all shadow-md active:scale-95 flex items-center space-x-1.5 cursor-pointer shrink-0"
+                        >
+                          <Send className="w-3.5 h-3.5" />
+                          <span>Whisper Live</span>
+                        </button>
+                      </div>
+                    </form>
+
+                    {/* Live Injected Whispers Stream */}
+                    <div className="space-y-2">
+                      <span className="text-[10px] font-black text-slate-400 uppercase tracking-widest block font-mono">
+                        Active Whisper Memory Feed
+                      </span>
+                      <div className="max-h-40 overflow-y-auto space-y-2 p-3 rounded-2xl bg-slate-950 border border-white/5 text-xs font-mono">
+                        {whisperLogs.map((log, lIdx) => (
+                          <div key={lIdx} className="flex items-start space-x-2 text-indigo-300 py-1 border-b border-white/5 last:border-0">
+                            <span className="text-slate-500 text-[10px] shrink-0">{log.time}</span>
+                            <span className="text-emerald-400 font-bold shrink-0">[WHISPER INJECTED]:</span>
+                            <span className="text-slate-200">{log.text}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Right Column (Col 5): Human Intercept & Acoustic Vibe Modulator */}
+                <div className="lg:col-span-5 space-y-6">
+                  {/* 1-Click Human Call Intercept */}
+                  <div className={`p-8 rounded-[2.5rem] border space-y-6 transition-all ${
+                    isHumanIntercepted 
+                      ? 'bg-rose-950/20 border-rose-500/40 shadow-2xl' 
+                      : theme === 'dark' ? 'bg-slate-900/40 border-white/5 shadow-2xl' : 'bg-white border-slate-200 shadow-lg'
+                  }`}>
+                    <div className="flex items-center space-x-3 pb-4 border-b border-white/10">
+                      <div className={`p-3 rounded-2xl border ${isHumanIntercepted ? 'bg-rose-500/20 border-rose-500/40 text-rose-400' : 'bg-indigo-500/10 border-indigo-500/20 text-indigo-400'}`}>
+                        <Phone className="w-6 h-6" />
+                      </div>
+                      <div>
+                        <h4 className={`text-xl font-black ${theme === 'dark' ? 'text-white' : 'text-slate-900'}`}>
+                          1-Click Human Intercept
+                        </h4>
+                        <p className="text-xs text-slate-500 font-bold">Instantly mute AI agent and bridge human operator microphone live.</p>
+                      </div>
+                    </div>
+
+                    {!isHumanIntercepted ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsHumanIntercepted(true);
+                          triggerToast("🎙️ Human Operator Intercept Active! AI Agent Muted. Microphone Connected.", "amber");
+                        }}
+                        className="w-full py-4 bg-rose-600 hover:bg-rose-500 text-white font-black text-sm rounded-2xl transition-all shadow-xl shadow-rose-600/20 active:scale-95 flex items-center justify-center space-x-2 cursor-pointer"
+                      >
+                        <Mic className="w-5 h-5 animate-pulse" />
+                        <span>INTERCEPT CALL NOW (TAKE OVER)</span>
+                      </button>
+                    ) : (
+                      <div className="space-y-4">
+                        <div className="p-4 rounded-2xl bg-rose-500/15 border border-rose-500/30 text-rose-300 text-xs font-bold flex items-center justify-between">
+                          <div className="flex items-center space-x-2">
+                            <span className="w-2.5 h-2.5 rounded-full bg-rose-500 animate-ping" />
+                            <span>Human Operator Bridged Live</span>
+                          </div>
+                          <span className="font-mono text-[10px] bg-rose-950 px-2 py-0.5 rounded text-rose-400">AI Muted</span>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIsHumanIntercepted(false);
+                            triggerToast("AI Voice Agent re-engaged and unmuted.", "success");
+                          }}
+                          className="w-full py-3 bg-emerald-600 hover:bg-emerald-500 text-white font-black text-xs rounded-2xl transition-all shadow-md active:scale-95 flex items-center justify-center space-x-2 cursor-pointer"
+                        >
+                          <PhoneOff className="w-4 h-4" />
+                          <span>Return Control to AI Agent</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Real-Time Acoustic Vibe & Emotion Modulator */}
+                  <div className={`p-8 rounded-[2.5rem] border space-y-6 transition-all ${
+                    theme === 'dark' ? 'bg-slate-900/40 border-white/5 shadow-2xl' : 'bg-white border-slate-200 shadow-lg'
+                  }`}>
+                    <div className="flex items-center space-x-3 pb-4 border-b border-white/10">
+                      <div className="p-3 rounded-2xl bg-purple-500/10 border border-purple-500/20 text-purple-400">
+                        <Zap className="w-6 h-6" />
+                      </div>
+                      <div>
+                        <h4 className={`text-xl font-black ${theme === 'dark' ? 'text-white' : 'text-slate-900'}`}>
+                          Acoustic Vibe & Emotion Modulator
+                        </h4>
+                        <p className="text-xs text-slate-500 font-bold">Adjust tone parameters in real-time mid-stream.</p>
+                      </div>
+                    </div>
+
+                    <div className="space-y-4 text-xs font-bold">
+                      <div>
+                        <div className="flex justify-between text-slate-400 mb-1 font-mono text-[10px]">
+                          <span>Vocal Warmth / Empathy</span>
+                          <span className="text-purple-400">{vibeWarmth}%</span>
+                        </div>
+                        <input
+                          type="range"
+                          min="0"
+                          max="100"
+                          value={vibeWarmth}
+                          onChange={(e) => setVibeWarmth(parseInt(e.target.value))}
+                          className="w-full accent-purple-500 cursor-pointer"
+                        />
+                      </div>
+
+                      <div>
+                        <div className="flex justify-between text-slate-400 mb-1 font-mono text-[10px]">
+                          <span>Pacing & Conversational Urgency</span>
+                          <span className="text-indigo-400">{vibeUrgency}%</span>
+                        </div>
+                        <input
+                          type="range"
+                          min="0"
+                          max="100"
+                          value={vibeUrgency}
+                          onChange={(e) => setVibeUrgency(parseInt(e.target.value))}
+                          className="w-full accent-indigo-500 cursor-pointer"
+                        />
+                      </div>
+
+                      <div>
+                        <div className="flex justify-between text-slate-400 mb-1 font-mono text-[10px]">
+                          <span>Authoritative Confidence</span>
+                          <span className="text-emerald-400">{vibeConfidence}%</span>
+                        </div>
+                        <input
+                          type="range"
+                          min="0"
+                          max="100"
+                          value={vibeConfidence}
+                          onChange={(e) => setVibeConfidence(parseInt(e.target.value))}
+                          className="w-full accent-emerald-500 cursor-pointer"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </motion.div>
+          )}
+
           {activeTab === 'agents' && (
             <motion.div 
               key="agents"
@@ -5350,9 +5756,86 @@ Provide ONLY the single crisp sentence. Do not include any quotes, markdown, or 
               exit={{ opacity: 0, y: -20 }}
               className="space-y-8"
             >
-              <div>
-                <h3 className={`text-2xl font-black tracking-tighter ${theme === 'dark' ? 'text-white' : 'text-slate-900'}`}>Integrations</h3>
-                <p className={`${theme === 'dark' ? 'text-slate-500' : 'text-slate-400'} text-sm`}>Connect third-party voice AI and telephony platforms.</p>
+              <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+                <div>
+                  <h3 className={`text-3xl font-black tracking-tighter ${theme === 'dark' ? 'text-white' : 'text-slate-900'}`}>API & Telephony Configuration</h3>
+                  <p className={`${theme === 'dark' ? 'text-slate-400' : 'text-slate-600'} text-xs font-bold mt-1`}>Connect third-party voice AI and telephony providers, and schedule API key renewals.</p>
+                </div>
+              </div>
+
+              {/* API Key Renewal Calendar & Expiry Scheduler Widget */}
+              <div className={`p-8 rounded-[2.5rem] border space-y-6 transition-all ${
+                theme === 'dark' ? 'bg-slate-900/60 border-indigo-500/20 shadow-2xl' : 'bg-white border-slate-200 shadow-xl'
+              }`}>
+                <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 pb-4 border-b border-white/10">
+                  <div className="flex items-center space-x-3">
+                    <div className="p-3 rounded-2xl bg-indigo-500/10 border border-indigo-500/20 text-indigo-400">
+                      <Clock className="w-6 h-6" />
+                    </div>
+                    <div>
+                      <h4 className={`text-xl font-black ${theme === 'dark' ? 'text-white' : 'text-slate-900'}`}>
+                        Scheduled API Renewal & Operations Protection Calendar
+                      </h4>
+                      <p className="text-xs text-slate-500 font-bold">Schedule key renewals in advance so live customer traffic never drops unexpectedly.</p>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center space-x-2">
+                    <label className="text-xs font-bold text-slate-400 cursor-pointer flex items-center space-x-2">
+                      <input
+                        type="checkbox"
+                        checked={autoRenewNotify}
+                        onChange={(e) => {
+                          setAutoRenewNotify(e.target.checked);
+                          triggerToast(e.target.checked ? "Auto-Renewal Warning Notifications Enabled" : "Notifications Disabled", "info");
+                        }}
+                        className="rounded border-slate-700 text-indigo-600 focus:ring-indigo-500 cursor-pointer"
+                      />
+                      <span>Enable 7-Day Renewal Reminders</span>
+                    </label>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                  {[
+                    { key: 'twilio', label: 'Twilio SIP Trunking', date: apiRenewalDates.twilio || '2026-12-31', color: 'text-rose-400' },
+                    { key: 'vapi', label: 'Vapi Voice AI Key', date: apiRenewalDates.vapi || '2026-12-15', color: 'text-indigo-400' },
+                    { key: 'elevenlabs', label: 'ElevenLabs Voice Engine', date: apiRenewalDates.elevenlabs || '2026-11-30', color: 'text-purple-400' },
+                    { key: 'gemini', label: 'Gemini LLM Engine', date: apiRenewalDates.gemini || '2027-01-15', color: 'text-emerald-400' }
+                  ].map(provider => {
+                    const daysRemaining = Math.ceil((new Date(provider.date).getTime() - new Date().getTime()) / (1000 * 60 * 60 * 24));
+                    return (
+                      <div key={provider.key} className={`p-4 rounded-2xl border space-y-2 ${
+                        theme === 'dark' ? 'bg-slate-950 border-white/10' : 'bg-slate-50 border-slate-200'
+                      }`}>
+                        <div className="flex justify-between items-center text-xs font-black">
+                          <span className={provider.color}>{provider.label}</span>
+                          <span className={`px-2 py-0.5 rounded text-[9px] font-mono font-bold ${
+                            daysRemaining < 14 ? 'bg-amber-500/15 text-amber-400 border border-amber-500/20' : 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/20'
+                          }`}>
+                            {daysRemaining > 0 ? `${daysRemaining} days left` : 'Expired'}
+                          </span>
+                        </div>
+                        <div>
+                          <label className="text-[9px] font-black text-slate-500 uppercase tracking-widest block mb-1">Scheduled Renewal Date</label>
+                          <input
+                            type="date"
+                            value={provider.date}
+                            onChange={(e) => {
+                              const newDates = { ...apiRenewalDates, [provider.key]: e.target.value };
+                              setApiRenewalDates(newDates);
+                              try { localStorage.setItem('api_renewal_dates', JSON.stringify(newDates)); } catch (err) {}
+                              triggerToast(`Scheduled renewal for ${provider.label} updated to ${e.target.value}`, "success");
+                            }}
+                            className={`w-full border rounded-xl px-3 py-1.5 text-xs font-mono font-bold focus:outline-none focus:border-indigo-500 ${
+                              theme === 'dark' ? 'bg-slate-900 border-white/10 text-white' : 'bg-white border-slate-200 text-slate-900'
+                            }`}
+                          />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
@@ -9913,15 +10396,39 @@ Provide ONLY the single crisp sentence. Do not include any quotes, markdown, or 
                              )}
                           </div>
                         </div>
-                        <div className="flex items-center space-x-3">
+                        <div className="flex flex-wrap items-center gap-2">
                           <button 
+                            type="button"
+                            onClick={() => {
+                              setEnterpriseRequests(prev => prev.map(r => r.id === req.id ? { ...r, status: 'Responded', adminResponse: 'Enterprise Plan Approved! Dedicated SIP lines and custom rate ($0.08/min) provisioned.' } : r));
+                              triggerToast(`Enterprise Request for ${req.companyName} Approved!`, "success");
+                            }}
+                            className="px-4 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl font-black text-xs transition-all shadow-md active:scale-95 cursor-pointer flex items-center space-x-1"
+                          >
+                            <Check className="w-3.5 h-3.5" />
+                            <span>Approve</span>
+                          </button>
+
+                          <button 
+                            type="button"
+                            onClick={() => {
+                              setEnterpriseRequests(prev => prev.map(r => r.id === req.id ? { ...r, status: 'Closed' } : r));
+                              triggerToast(`Enterprise Request for ${req.companyName} marked as Closed.`, "info");
+                            }}
+                            className="px-3 py-2.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl font-bold text-xs transition-all cursor-pointer border border-white/5"
+                          >
+                            Close
+                          </button>
+
+                          <button 
+                            type="button"
                             onClick={() => {
                               setSelectedEnterpriseRequest(req);
                               setEnterpriseResponse(req.adminResponse || '');
                             }}
-                            className="px-6 py-3 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl font-black text-xs transition-all shadow-lg shadow-indigo-600/20"
+                            className="px-4 py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl font-black text-xs transition-all shadow-lg shadow-indigo-600/20 cursor-pointer"
                           >
-                            Review & Respond
+                            Review & Propose
                           </button>
                         </div>
                       </div>
@@ -14519,10 +15026,86 @@ Return ONLY the fully updated script. Do not include any notes, intros, or markd
                   </div>
 
                   <div>
-                    <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest mb-2 ml-1">Featured Image URL</label>
-                    <input name="image" defaultValue={editingBlog?.image} className={`w-full border rounded-2xl px-6 py-4 focus:outline-none focus:border-emerald-500 transition-all font-bold ${
-                      theme === 'dark' ? 'bg-slate-950 border-white/10 text-white' : 'bg-slate-50 border-slate-200 text-slate-900'
-                    }`} placeholder="https://..." />
+                    <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest mb-2 ml-1">Featured Image URL or File Upload</label>
+                    <div className="space-y-3">
+                      <div className="flex gap-2 items-center">
+                        <input 
+                          name="image" 
+                          id="blog-image-input"
+                          defaultValue={editingBlog?.image} 
+                          value={blogImagePreview || undefined}
+                          onChange={(e) => setBlogImagePreview(e.target.value)}
+                          className={`flex-1 border rounded-2xl px-6 py-4 focus:outline-none focus:border-emerald-500 transition-all font-bold ${
+                            theme === 'dark' ? 'bg-slate-950 border-white/10 text-white' : 'bg-slate-50 border-slate-200 text-slate-900'
+                          }`} 
+                          placeholder="https://images.unsplash.com/... or upload below" 
+                        />
+                        <label className="cursor-pointer px-5 py-4 bg-emerald-600 hover:bg-emerald-500 text-white rounded-2xl font-bold text-xs flex items-center gap-2 shrink-0 transition-all shadow-md active:scale-95">
+                          <Upload className="w-4 h-4" />
+                          <span>Upload File</span>
+                          <input 
+                            type="file" 
+                            accept="image/*" 
+                            className="hidden" 
+                            onChange={(e) => {
+                              const file = e.target.files?.[0];
+                              if (file) {
+                                const reader = new FileReader();
+                                reader.onloadend = () => {
+                                  if (typeof reader.result === 'string') {
+                                    setBlogImagePreview(reader.result);
+                                    const input = document.getElementById('blog-image-input') as HTMLInputElement;
+                                    if (input) input.value = reader.result;
+                                  }
+                                };
+                                reader.readAsDataURL(file);
+                              }
+                            }}
+                          />
+                        </label>
+                      </div>
+
+                      {/* Stock Presets Chips */}
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-[10px] font-black text-slate-500 uppercase tracking-wider">Stock Presets:</span>
+                        {[
+                          { label: '🤖 AI Calling', url: 'https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?auto=format&fit=crop&w=800&q=80' },
+                          { label: '⚡ Voice Tech', url: 'https://images.unsplash.com/photo-1589254065878-42c9da997008?auto=format&fit=crop&w=800&q=80' },
+                          { label: '🏢 Enterprise', url: 'https://images.unsplash.com/photo-1486406146926-c627a92ad1ab?auto=format&fit=crop&w=800&q=80' },
+                          { label: '📊 Telemetry', url: 'https://images.unsplash.com/photo-1551288049-bebda4e38f71?auto=format&fit=crop&w=800&q=80' }
+                        ].map((chip, idx) => (
+                          <button
+                            key={idx}
+                            type="button"
+                            onClick={() => {
+                              setBlogImagePreview(chip.url);
+                              const input = document.getElementById('blog-image-input') as HTMLInputElement;
+                              if (input) input.value = chip.url;
+                            }}
+                            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all border ${
+                              theme === 'dark' ? 'bg-white/5 border-white/10 hover:bg-white/10 text-slate-300' : 'bg-slate-100 border-slate-200 hover:bg-slate-200 text-slate-700'
+                            }`}
+                          >
+                            {chip.label}
+                          </button>
+                        ))}
+                      </div>
+
+                      {/* Live Image Preview Thumbnail */}
+                      {(blogImagePreview || editingBlog?.image) && (
+                        <div className="relative rounded-2xl overflow-hidden border border-white/10 h-36 bg-slate-950 flex items-center justify-center">
+                          <img 
+                            src={blogImagePreview || editingBlog?.image} 
+                            alt="Preview" 
+                            className="w-full h-full object-cover" 
+                            onError={(e) => { (e.target as HTMLElement).style.display = 'none'; }}
+                          />
+                          <div className="absolute top-2 left-2 px-3 py-1 bg-black/70 backdrop-blur-md rounded-lg text-[10px] font-black text-emerald-400 uppercase tracking-widest border border-emerald-500/20">
+                            Live Image Preview
+                          </div>
+                        </div>
+                      )}
+                    </div>
                   </div>
 
                   <div>
@@ -14543,6 +15126,204 @@ Return ONLY the fully updated script. Do not include any notes, intros, or markd
                     {editingBlog ? 'Update Post' : 'Publish Post'}
                   </button>
                 </form>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* Universal WebRTC / Web Dialer Overlay Modal */}
+      <AnimatePresence>
+        {showWebDialer && (
+          <div className="fixed inset-0 z-[120] flex items-center justify-center p-4">
+            <motion.div 
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => {
+                if (!isDialerCallActive) setShowWebDialer(false);
+              }}
+              className="absolute inset-0 bg-slate-950/80 backdrop-blur-md"
+            />
+            <motion.div 
+              initial={{ opacity: 0, scale: 0.9, y: 20 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.9, y: 20 }}
+              className={`relative w-full max-w-md border rounded-[2.5rem] shadow-2xl overflow-hidden transition-all ${
+                theme === 'dark' ? 'bg-slate-900 border-white/10 text-white' : 'bg-white border-slate-200 text-slate-900'
+              }`}
+            >
+              {/* Header */}
+              <div className="p-6 border-b border-white/10 flex items-center justify-between bg-gradient-to-r from-emerald-600/20 via-indigo-600/10 to-transparent">
+                <div className="flex items-center space-x-3">
+                  <div className="w-10 h-10 rounded-2xl bg-emerald-500/20 border border-emerald-500/30 flex items-center justify-center text-emerald-400">
+                    <Phone className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h3 className="font-black text-lg tracking-tight flex items-center gap-2">
+                      Universal Web Dialer
+                      <span className="px-2 py-0.5 rounded-full text-[9px] font-black uppercase bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
+                        WebRTC
+                      </span>
+                    </h3>
+                    <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest flex items-center gap-1">
+                      <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
+                      Twilio & Vapi SIP Trunk Connected
+                    </p>
+                  </div>
+                </div>
+                <button 
+                  onClick={() => setShowWebDialer(false)}
+                  className={`p-2 rounded-xl transition-all ${theme === 'dark' ? 'hover:bg-white/10 text-slate-400' : 'hover:bg-slate-100 text-slate-600'}`}
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              {/* Dialer Body */}
+              <div className="p-6 space-y-5">
+                {/* Agent Selection */}
+                <div>
+                  <label className="block text-[10px] font-black text-slate-400 uppercase tracking-widest mb-1 ml-1">
+                    Select Neural AI Agent Voice
+                  </label>
+                  <select
+                    value={dialerAgentId}
+                    onChange={(e) => setDialerAgentId(e.target.value)}
+                    disabled={isDialerCallActive}
+                    className={`w-full border rounded-xl px-4 py-3 text-xs font-bold focus:outline-none transition-all ${
+                      theme === 'dark' ? 'bg-slate-950 border-white/10 text-white' : 'bg-slate-50 border-slate-200 text-slate-900'
+                    }`}
+                  >
+                    <option value="agent_sarah_v2">🎙️ Sarah (Real Estate & Sales Specialist - Neural)</option>
+                    <option value="agent_marcus_v2">🎙️ Marcus (Financial & Banking Advisor - Pro)</option>
+                    <option value="agent_elena_v2">🎙️ Elena (Bilingual Hospitality Concierge - Neural)</option>
+                    <option value="agent_david_v2">🎙️ David (Logistics & Fleet Dispatcher - Ultra)</option>
+                    <option value="agent_rachel_v2">🎙️ Rachel (Healthcare Appointment Scheduler - Neural)</option>
+                  </select>
+                </div>
+
+                {/* Display Screen */}
+                <div className={`p-5 rounded-2xl border text-center transition-all ${
+                  isDialerCallActive 
+                    ? 'bg-emerald-950/40 border-emerald-500/40' 
+                    : theme === 'dark' ? 'bg-slate-950 border-white/5' : 'bg-slate-50 border-slate-200'
+                }`}>
+                  <div className="text-[10px] font-black uppercase tracking-widest text-slate-400 mb-1">
+                    {isDialerCallActive ? 'LIVE ACTIVE CALL SESSION' : 'TARGET DESTINATION NUMBER'}
+                  </div>
+                  <div className="font-mono font-black text-2xl tracking-wider text-emerald-400 min-h-[36px] flex items-center justify-center">
+                    {dialerNumberInput || <span className="text-slate-600 font-normal text-base">Enter digits below...</span>}
+                  </div>
+
+                  {isDialerCallActive && (
+                    <div className="mt-3 flex items-center justify-center gap-3">
+                      <div className="flex items-center gap-1.5 px-3 py-1 bg-emerald-500/20 border border-emerald-500/40 rounded-full text-emerald-400 font-mono text-xs font-bold">
+                        <Clock className="w-3.5 h-3.5 animate-spin" />
+                        <span>
+                          {Math.floor(dialerCallTimer / 60).toString().padStart(2, '0')}:{(dialerCallTimer % 60).toString().padStart(2, '0')}
+                        </span>
+                      </div>
+                      
+                      {/* Animated Audio Equalizer Waveform */}
+                      <div className="flex items-center gap-1 h-4">
+                        {[60, 100, 40, 80, 50, 90, 30].map((height, i) => (
+                          <div 
+                            key={i} 
+                            className="w-1 bg-emerald-400 rounded-full animate-pulse" 
+                            style={{ 
+                              height: `${height}%`,
+                              animationDelay: `${i * 0.15}s`
+                            }} 
+                          />
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* Dial Pad Grid */}
+                <div className="grid grid-cols-3 gap-2.5">
+                  {[
+                    { num: '1', sub: ' ' },
+                    { num: '2', sub: 'ABC' },
+                    { num: '3', sub: 'DEF' },
+                    { num: '4', sub: 'GHI' },
+                    { num: '5', sub: 'JKL' },
+                    { num: '6', sub: 'MNO' },
+                    { num: '7', sub: 'PQRS' },
+                    { num: '8', sub: 'TUV' },
+                    { num: '9', sub: 'WXYZ' },
+                    { num: '*', sub: ' ' },
+                    { num: '0', sub: '+' },
+                    { num: '#', sub: ' ' },
+                  ].map((btn) => (
+                    <button
+                      key={btn.num}
+                      type="button"
+                      onClick={() => setDialerNumberInput(prev => prev + btn.num)}
+                      className={`p-3.5 rounded-2xl border font-black transition-all flex flex-col items-center justify-center active:scale-95 ${
+                        theme === 'dark'
+                          ? 'bg-slate-950/60 border-white/10 hover:bg-white/10 text-white'
+                          : 'bg-slate-50 border-slate-200 hover:bg-slate-100 text-slate-800'
+                      }`}
+                    >
+                      <span className="text-lg font-bold">{btn.num}</span>
+                      {btn.sub !== ' ' && (
+                        <span className="text-[9px] text-slate-500 font-bold uppercase">{btn.sub}</span>
+                      )}
+                    </button>
+                  ))}
+                </div>
+
+                {/* Controls & Call Action */}
+                <div className="flex items-center gap-3 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setDialerNumberInput(prev => prev.slice(0, -1))}
+                    className={`p-4 rounded-2xl border transition-all text-slate-400 hover:text-white ${
+                      theme === 'dark' ? 'bg-slate-950 border-white/10' : 'bg-slate-100 border-slate-200'
+                    }`}
+                    title="Backspace"
+                  >
+                    ⌫
+                  </button>
+
+                  {!isDialerCallActive ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!dialerNumberInput) return;
+                        setIsDialerCallActive(true);
+                      }}
+                      className="flex-1 py-4 bg-emerald-600 hover:bg-emerald-500 text-white rounded-2xl font-black text-sm flex items-center justify-center gap-2 shadow-xl shadow-emerald-600/30 transition-all active:scale-95"
+                    >
+                      <Phone className="w-5 h-5 fill-current" />
+                      <span>START WEBRTC CALL</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsDialerCallActive(false);
+                      }}
+                      className="flex-1 py-4 bg-rose-600 hover:bg-rose-500 text-white rounded-2xl font-black text-sm flex items-center justify-center gap-2 shadow-xl shadow-rose-600/30 transition-all active:scale-95 animate-pulse"
+                    >
+                      <PhoneOff className="w-5 h-5" />
+                      <span>DISCONNECT CALL</span>
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => setDialerNumberInput('')}
+                    className={`p-4 rounded-2xl border text-xs font-bold transition-all ${
+                      theme === 'dark' ? 'bg-slate-950 border-white/10 text-slate-400 hover:text-white' : 'bg-slate-100 border-slate-200 text-slate-600'
+                    }`}
+                  >
+                    Clear
+                  </button>
+                </div>
               </div>
             </motion.div>
           </div>

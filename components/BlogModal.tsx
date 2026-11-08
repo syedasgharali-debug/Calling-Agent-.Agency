@@ -92,7 +92,7 @@ const BlogModal: React.FC<BlogModalProps> = ({ blog, onClose, theme = 'dark' }) 
 
           <div className="absolute bottom-0 left-0 right-0 p-8 md:p-12">
             <span className="px-4 py-1.5 bg-indigo-600/30 text-indigo-400 text-xs font-black uppercase tracking-widest rounded-full border border-indigo-500/30 mb-4 inline-block">
-              {blog.category || 'AI Telephony Updates'}
+              {(blog as any).category || 'AI Telephony Updates'}
             </span>
             <h2 className="text-3xl md:text-5xl font-black text-white tracking-tight leading-tight mb-6">
               {blog.title}

@@ -507,14 +507,34 @@ const VoiceSamples: React.FC<VoiceSamplesProps> = ({ theme = 'dark' }) => {
   return (
     <section id="samples" className={`py-16 px-6 border-y relative transition-colors duration-500 ${theme === 'dark' ? 'bg-slate-950 border-white/5' : 'bg-slate-100/50 border-slate-200'}`}>
       <div className="max-w-7xl mx-auto">
-        <div className="text-center mb-12">
+        <div className="text-center mb-8">
           <span className="text-[10px] font-black text-indigo-400 uppercase tracking-widest font-mono">Conversational Realism</span>
           <h2 className={`text-3xl md:text-5xl font-black mt-3 mb-4 tracking-tighter ${theme === 'dark' ? 'text-white' : 'text-slate-900'}`}>
             A Smarter Way to Automate Calls
           </h2>
-          <p className={`max-w-2xl mx-auto text-sm md:text-base font-semibold leading-relaxed ${theme === 'dark' ? 'text-slate-400' : 'text-slate-600'}`}>
+          <p className={`max-w-2xl mx-auto text-sm md:text-base font-semibold leading-relaxed mb-6 ${theme === 'dark' ? 'text-slate-400' : 'text-slate-600'}`}>
             Listen to pre-recorded conversational patterns or tap <span className="text-emerald-500 uppercase tracking-widest px-1 font-bold">Talk Live</span> to experience lag-free human-like dialogue right now.
           </p>
+
+          {/* Global Pause Audio Control */}
+          {(playingSampleId || activeLiveId) && (
+            <div className="inline-flex items-center space-x-3 px-5 py-2.5 rounded-full bg-rose-500/15 border border-rose-500/30 shadow-lg animate-pulse">
+              <span className="w-2 h-2 rounded-full bg-rose-500 animate-ping" />
+              <span className="text-xs font-black uppercase text-rose-400 tracking-wider">Voice Sample Currently Playing</span>
+              <button
+                type="button"
+                onClick={() => {
+                  cleanupAudio();
+                  setPlayingSampleId(null);
+                  stopLiveTest();
+                }}
+                className="px-3 py-1 bg-rose-600 hover:bg-rose-500 text-white font-black text-xs rounded-full transition-all flex items-center space-x-1 cursor-pointer shadow-md active:scale-95"
+              >
+                <Pause size={12} fill="currentColor" />
+                <span>PAUSE ALL AUDIO</span>
+              </button>
+            </div>
+          )}
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
@@ -529,19 +549,25 @@ const VoiceSamples: React.FC<VoiceSamplesProps> = ({ theme = 'dark' }) => {
                 className={`group relative p-8 rounded-[2.5rem] border transition-all duration-500 flex flex-col justify-between overflow-hidden ${
                   isLive 
                     ? 'bg-emerald-950/10 border-emerald-500/30 shadow-[0_0_50px_rgba(16,185,129,0.06)]'
-                    : theme === 'dark'
-                      ? 'bg-slate-950/40 border-white/5 hover:border-indigo-500/10 hover:bg-slate-950/60 shadow-2xl'
-                      : 'bg-white border-slate-200 hover:border-indigo-500/10 hover:bg-slate-50 shadow-md'
+                    : isSamplePlaying
+                      ? 'bg-rose-950/10 border-rose-500/30 shadow-2xl'
+                      : theme === 'dark'
+                        ? 'bg-slate-950/40 border-white/5 hover:border-indigo-500/10 hover:bg-slate-950/60 shadow-2xl'
+                        : 'bg-white border-slate-200 hover:border-indigo-500/10 hover:bg-slate-50 shadow-md'
                 }`}
               >
                 {isLive && (
                   <div className="absolute top-0 left-0 w-full h-1 bg-emerald-500 animate-pulse" />
+                )}
+                {isSamplePlaying && (
+                  <div className="absolute top-0 left-0 w-full h-1 bg-rose-500 animate-pulse" />
                 )}
 
                 <div>
                   <div className="flex items-start justify-between mb-6">
                     <div className={`p-3.5 rounded-2xl transition-all duration-300 ${
                       isLive ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20' : 
+                      isSamplePlaying ? 'bg-rose-500/10 text-rose-400 border border-rose-500/20' :
                       theme === 'dark'
                         ? 'bg-slate-900 text-slate-400 group-hover:text-white border border-transparent group-hover:border-white/5'
                         : 'bg-slate-100 text-slate-600 group-hover:text-slate-900 border border-transparent group-hover:border-slate-200'
@@ -549,31 +575,37 @@ const VoiceSamples: React.FC<VoiceSamplesProps> = ({ theme = 'dark' }) => {
                       <Icon size={24} />
                     </div>
 
-                    <div className="flex space-x-3">
+                    <div className="flex items-center space-x-2">
                       <button
                         type="button"
                         onClick={() => togglePlayStatic(sample)}
                         disabled={isLive || isTTSLoading}
-                        className={`flex items-center justify-center w-11 h-11 rounded-full transition-all duration-300 border cursor-pointer ${
+                        className={`flex items-center space-x-1.5 px-3 py-2 rounded-full transition-all duration-300 border font-black text-xs cursor-pointer ${
                           isSamplePlaying 
-                            ? 'bg-rose-600 border-rose-600 text-white' 
+                            ? 'bg-rose-600 border-rose-600 text-white shadow-lg shadow-rose-600/30 animate-pulse' 
                             : isLive 
                               ? theme === 'dark' ? 'bg-slate-900 border-transparent text-slate-700 cursor-not-allowed' : 'bg-slate-100 border-transparent text-slate-400 cursor-not-allowed'
                               : theme === 'dark' ? 'bg-white border-white text-slate-950 hover:scale-105' : 'bg-slate-900 border-slate-900 text-white hover:scale-105 hover:bg-slate-800'
                         }`}
-                        title={isSamplePlaying ? "Pause Sample" : "Play Greeting Sample"}
+                        title={isSamplePlaying ? "Pause Voice Sample" : "Play Greeting Sample"}
                       >
                         {isSamplePlaying ? (
-                          <Pause size={16} fill="currentColor" />
+                          <>
+                            <Pause size={14} fill="currentColor" />
+                            <span>PAUSE</span>
+                          </>
                         ) : (
-                          <Play size={16} fill="currentColor" className="ml-0.5" />
+                          <>
+                            <Play size={14} fill="currentColor" className="ml-0.5" />
+                            <span>PLAY</span>
+                          </>
                         )}
                       </button>
 
                       <button
                         type="button"
                         onClick={() => isLive ? stopLiveTest() : startLiveTest(sample)}
-                        className={`flex items-center justify-center w-11 h-11 rounded-full transition-all duration-300 border cursor-pointer ${
+                        className={`flex items-center justify-center w-10 h-10 rounded-full transition-all duration-300 border cursor-pointer ${
                           isLive 
                             ? 'bg-emerald-500 border-emerald-500 text-white shadow-xl shadow-emerald-500/10' 
                             : 'bg-emerald-500/10 border-emerald-500/25 text-emerald-400 hover:bg-emerald-500 hover:text-white hover:scale-105'
