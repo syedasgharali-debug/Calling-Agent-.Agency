@@ -643,11 +643,11 @@ async function startServer() {
         return res.json({ text: fallbackResponse });
       }
 
-      console.log("[Gemini SDK Invoke] Calling generateContent utilizing gemini-3.8-flash model.");
+      console.log("[Gemini SDK Invoke] Calling generateContent utilizing gemini-2.5-flash model.");
       const ai = getAI(resolvedApiKey);
 
       const response = await ai.models.generateContent({
-        model: 'gemini-3.8-flash',
+        model: 'gemini-2.5-flash',
         contents: [
           ...(history || []),
           { role: 'user', parts: [{ text: message }] }
@@ -748,7 +748,7 @@ async function startServer() {
       }
 
       const response = await ai.models.generateContent({
-        model: "gemini-3.8-flash-tts",
+        model: "gemini-2.5-flash",
         contents: [{ parts: [{ text: text }] }],
         config: {
           systemInstruction: personaInstruction,

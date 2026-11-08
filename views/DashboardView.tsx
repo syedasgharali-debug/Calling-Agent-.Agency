@@ -482,26 +482,52 @@ const DashboardView: React.FC<DashboardViewProps> = ({
   });
   const [autoRenewNotify, setAutoRenewNotify] = useState<boolean>(true);
 
-  // Auto-updating Real-Time Data interval for Overview tab
-  useEffect(() => {
-    const timer = setInterval(() => {
-      setRealtimeCallsProcessed(prev => prev + Math.floor(Math.random() * 2) + 1);
-      setRealtimeActiveChannels(Math.floor(Math.random() * 6) + 12);
-      
-      const eventTime = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-      const sampleEvents = [
-        "Inbound voice inquiry answered by Sarah (Real Estate)",
-        "Outbound campaign lead reached • Latency 16ms",
-        "CRM webhook payload emitted successfully to Salesforce",
-        "Patient appointment schedule locked with Dr. Emily",
-        "SIP Trunk ping verified: 14ms (Optimal)"
-      ];
-      const randomEvt = sampleEvents[Math.floor(Math.random() * sampleEvents.length)];
-      setRealtimeEvents(prev => [{ id: Math.random().toString(), time: eventTime, text: randomEvt, status: 'Active' }, ...prev.slice(0, 7)]);
-    }, 4500);
+  const dialerAudioRef = useRef<HTMLAudioElement | null>(null);
 
-    return () => clearInterval(timer);
-  }, []);
+  const stopDialerCall = () => {
+    setIsDialerCallActive(false);
+    setDialerCallTimer(0);
+    if (dialerAudioRef.current) {
+      try {
+        dialerAudioRef.current.pause();
+        dialerAudioRef.current.src = '';
+      } catch (e) {}
+      dialerAudioRef.current = null;
+    }
+    if ('speechSynthesis' in window) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch (e) {}
+    }
+  };
+
+  const startDialerCall = async () => {
+    if (!dialerNumberInput) return;
+    stopDialerCall();
+    setIsDialerCallActive(true);
+    setDialerCallTimer(0);
+
+    const agentMap: Record<string, { voice: string; name: string; text: string }> = {
+      'agent_sarah_v2': { voice: 'Aoede', name: 'Sarah', text: "Hello! This is Sarah from Loft Realty, connected via high-fidelity WebRTC. How may I assist your real estate campaign today?" },
+      'agent_marcus_v2': { voice: 'Charon', name: 'Marcus', text: "Welcome. This is Marcus from Capital Banking. Your WebRTC session is active. How can I protect your financial accounts?" },
+      'agent_elena_v2': { voice: 'Puck', name: 'Elena', text: "Hola! Welcome to CallingAgent Hospitality. I am Elena, your bilingual concierge. How many guests shall I reserve today?" },
+      'agent_david_v2': { voice: 'Kore', name: 'David', text: "CallingAgent Fleet Dispatch online. This is David. Package tracking and route clearance are ready!" },
+      'agent_rachel_v2': { voice: 'Fenrir', name: 'Rachel', text: "Hello, this is Rachel from CallingAgent Health. I can assist with cardiologist follow-up scheduling right now." }
+    };
+
+    const currentAgent = agentMap[dialerAgentId] || agentMap['agent_sarah_v2'];
+
+    try {
+      const speechUrl = await geminiService.generateSpeech(currentAgent.text, currentAgent.voice);
+      if (speechUrl) {
+        const audio = new Audio(speechUrl);
+        dialerAudioRef.current = audio;
+        await audio.play();
+      }
+    } catch (e) {
+      console.warn("Dialer audio playback fallback", e);
+    }
+  };
 
   const dismissWelcome = () => {
     try {
@@ -1211,12 +1237,12 @@ If a client is highly demanding or looking for properties not publicly listed:
 
   useEffect(() => {
     const initLoads: Record<string, { activeCalls: number; maxCalls: number; cpuUsage: number }> = {};
-    agents.forEach(a => {
+    agents.forEach((a, idx) => {
       if (a.status === 'Active') {
         initLoads[a.id] = {
-          activeCalls: Math.floor(Math.random() * 3),
+          activeCalls: (idx % 2 === 0) ? 2 : 1,
           maxCalls: 5,
-          cpuUsage: Math.floor(Math.random() * 30) + 20
+          cpuUsage: (idx % 2 === 0) ? 24 : 18
         };
       } else {
         initLoads[a.id] = {
@@ -1228,37 +1254,6 @@ If a client is highly demanding or looking for properties not publicly listed:
     });
     setAgentLoads(initLoads);
   }, [agents.length]);
-
-  useEffect(() => {
-    const interval = setInterval(() => {
-      setAgentLoads(prev => {
-        const updated = { ...prev };
-        agents.forEach(a => {
-          if (a.status === 'Active') {
-            const current = prev[a.id] || { activeCalls: 0, maxCalls: 5, cpuUsage: 10 };
-            let newCalls = current.activeCalls;
-            if (Math.random() > 0.7) {
-              newCalls = Math.max(0, Math.min(current.maxCalls, current.activeCalls + (Math.random() > 0.5 ? 1 : -1)));
-            }
-            const newCpu = Math.max(10, Math.min(95, current.cpuUsage + Math.floor((Math.random() - 0.5) * 15)));
-            updated[a.id] = {
-              ...current,
-              activeCalls: newCalls,
-              cpuUsage: newCpu
-            };
-          } else {
-            updated[a.id] = {
-              activeCalls: 0,
-              maxCalls: 5,
-              cpuUsage: 0
-            };
-          }
-        });
-        return updated;
-      });
-    }, 4000);
-    return () => clearInterval(interval);
-  }, [agents]);
 
   const [numbers, setNumbers] = useState<Number[]>(() => {
     try {
@@ -15292,11 +15287,8 @@ Return ONLY the fully updated script. Do not include any notes, intros, or markd
                   {!isDialerCallActive ? (
                     <button
                       type="button"
-                      onClick={() => {
-                        if (!dialerNumberInput) return;
-                        setIsDialerCallActive(true);
-                      }}
-                      className="flex-1 py-4 bg-emerald-600 hover:bg-emerald-500 text-white rounded-2xl font-black text-sm flex items-center justify-center gap-2 shadow-xl shadow-emerald-600/30 transition-all active:scale-95"
+                      onClick={startDialerCall}
+                      className="flex-1 py-4 bg-emerald-600 hover:bg-emerald-500 text-white rounded-2xl font-black text-sm flex items-center justify-center gap-2 shadow-xl shadow-emerald-600/30 transition-all active:scale-95 cursor-pointer"
                     >
                       <Phone className="w-5 h-5 fill-current" />
                       <span>START WEBRTC CALL</span>
@@ -15304,10 +15296,8 @@ Return ONLY the fully updated script. Do not include any notes, intros, or markd
                   ) : (
                     <button
                       type="button"
-                      onClick={() => {
-                        setIsDialerCallActive(false);
-                      }}
-                      className="flex-1 py-4 bg-rose-600 hover:bg-rose-500 text-white rounded-2xl font-black text-sm flex items-center justify-center gap-2 shadow-xl shadow-rose-600/30 transition-all active:scale-95 animate-pulse"
+                      onClick={stopDialerCall}
+                      className="flex-1 py-4 bg-rose-600 hover:bg-rose-500 text-white rounded-2xl font-black text-sm flex items-center justify-center gap-2 shadow-xl shadow-rose-600/30 transition-all active:scale-95 animate-pulse cursor-pointer"
                     >
                       <PhoneOff className="w-5 h-5" />
                       <span>DISCONNECT CALL</span>

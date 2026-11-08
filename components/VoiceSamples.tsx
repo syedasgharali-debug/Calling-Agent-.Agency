@@ -185,6 +185,8 @@ const VoiceSamples: React.FC<VoiceSamplesProps> = ({ theme = 'dark' }) => {
   const recognitionRef = useRef<any>(null);
   const historyRef = useRef<{ role: 'user' | 'model'; parts: { text: string }[] }[]>([]);
 
+  const playTokenRef = useRef<number>(0);
+
   useEffect(() => {
     // Pre-warm Web Speech Synthesis voices so they load instantly on component mount
     if ('speechSynthesis' in window) {
@@ -202,12 +204,19 @@ const VoiceSamples: React.FC<VoiceSamplesProps> = ({ theme = 'dark' }) => {
   }, []);
 
   const cleanupAudio = () => {
+    playTokenRef.current++;
     if (activeAudioRef.current) {
-      activeAudioRef.current.pause();
+      try {
+        activeAudioRef.current.pause();
+        activeAudioRef.current.currentTime = 0;
+        activeAudioRef.current.src = '';
+      } catch (e) {}
       activeAudioRef.current = null;
     }
     if ('speechSynthesis' in window) {
-      window.speechSynthesis.cancel();
+      try {
+        window.speechSynthesis.cancel();
+      } catch (e) {}
     }
     if (recognitionRef.current) {
       try {
@@ -227,12 +236,17 @@ const VoiceSamples: React.FC<VoiceSamplesProps> = ({ theme = 'dark' }) => {
 
   // Browser synthesis fallback with exceptionally premium voice selection (Google Natural / Local HQ)
   const speakWithBrowserFallback = (text: string, voiceName: string): Promise<void> => {
+    const currentToken = playTokenRef.current;
     return new Promise((resolve) => {
       if (!('speechSynthesis' in window)) {
         resolve();
         return;
       }
       window.speechSynthesis.cancel();
+      if (playTokenRef.current !== currentToken) {
+        resolve();
+        return;
+      }
       const cleaned = cleanTextForBrowser(text);
       const utterance = new SpeechSynthesisUtterance(cleaned);
       
@@ -317,35 +331,50 @@ const VoiceSamples: React.FC<VoiceSamplesProps> = ({ theme = 'dark' }) => {
 
       utterance.onend = () => resolve();
       utterance.onerror = () => resolve();
+
+      if (playTokenRef.current !== currentToken) {
+        resolve();
+        return;
+      }
       window.speechSynthesis.speak(utterance);
     });
   };
 
   // Speaks using high-fidelity prebuilt AI voice models
   const speakAgentResponse = async (text: string, voiceName: string) => {
-    if (activeAudioRef.current) {
-      activeAudioRef.current.pause();
-      activeAudioRef.current = null;
-    }
+    cleanupAudio();
+    const currentToken = playTokenRef.current;
 
     try {
       const audioUrl = await geminiService.generateSpeech(text, voiceName);
+      if (playTokenRef.current !== currentToken) return;
+
       if (audioUrl) {
         const audio = new Audio(audioUrl);
         activeAudioRef.current = audio;
+        if (playTokenRef.current !== currentToken) return;
+
         await audio.play();
         return new Promise<void>((resolve) => {
           audio.onended = () => resolve();
           audio.onerror = () => {
-            speakWithBrowserFallback(text, voiceName).then(resolve);
+            if (playTokenRef.current === currentToken) {
+              speakWithBrowserFallback(text, voiceName).then(resolve);
+            } else {
+              resolve();
+            }
           };
         });
       } else {
-        await speakWithBrowserFallback(text, voiceName);
+        if (playTokenRef.current === currentToken) {
+          await speakWithBrowserFallback(text, voiceName);
+        }
       }
     } catch (e) {
       console.warn("High-fidelity TTS generated error, falling back to Web Speech API", e);
-      await speakWithBrowserFallback(text, voiceName);
+      if (playTokenRef.current === currentToken) {
+        await speakWithBrowserFallback(text, voiceName);
+      }
     }
   };
 
@@ -357,8 +386,10 @@ const VoiceSamples: React.FC<VoiceSamplesProps> = ({ theme = 'dark' }) => {
     if (playingSampleId === sample.id) {
       cleanupAudio();
       setPlayingSampleId(null);
+      setIsTTSLoading(false);
     } else {
       cleanupAudio();
+      const currentToken = playTokenRef.current;
       setPlayingSampleId(sample.id);
       setIsTTSLoading(true);
 
@@ -367,8 +398,10 @@ const VoiceSamples: React.FC<VoiceSamplesProps> = ({ theme = 'dark' }) => {
       } catch (err) {
         console.error("Agent playback error:", err);
       } finally {
-        setIsTTSLoading(false);
-        setPlayingSampleId(null);
+        if (playTokenRef.current === currentToken) {
+          setIsTTSLoading(false);
+          setPlayingSampleId(null);
+        }
       }
     }
   };

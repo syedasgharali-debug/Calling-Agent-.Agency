@@ -409,22 +409,34 @@ export const PaymentGateways: React.FC<PaymentGatewaysProps> = ({
                 />
               </div>
 
-              <div>
-                <label className="block text-[10px] font-black uppercase tracking-wider text-slate-500 mb-2">Card Number</label>
-                <div className="relative">
-                  <input 
-                    type="text"
-                    required
-                    placeholder="4242 4242 4242 4242"
-                    value={cardNumber}
-                    onChange={handleCardNumberChange}
-                    className={`w-full border rounded-xl pl-4 pr-12 py-3 text-sm font-bold tracking-widest focus:outline-none focus:border-indigo-500 transition-all ${
-                      theme === 'dark' ? 'bg-slate-950 border-white/5 text-white' : 'bg-slate-50 border-slate-200 text-slate-900'
-                    }`}
-                  />
-                  <div className="absolute right-4 top-1/2 -translate-y-1/2 text-[10px] font-black text-indigo-400 bg-indigo-500/10 px-2 py-1 rounded">
-                    {getCardBrand(cardNumber)}
-                  </div>
+              <div className="flex items-center justify-between">
+                <label className="block text-[10px] font-black uppercase tracking-wider text-slate-500">Card Number</label>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCardName('Syed Asghar Kazmi');
+                    setCardNumber('4242 4242 4242 4242');
+                    setCardExpiry('12/28');
+                    setCardCvc('888');
+                  }}
+                  className="text-[10px] font-bold text-indigo-400 hover:text-indigo-300 underline cursor-pointer"
+                >
+                  ⚡ Auto-fill Test Card
+                </button>
+              </div>
+              <div className="relative">
+                <input 
+                  type="text"
+                  required
+                  placeholder="4242 4242 4242 4242"
+                  value={cardNumber}
+                  onChange={handleCardNumberChange}
+                  className={`w-full border rounded-xl pl-4 pr-12 py-3 text-sm font-bold tracking-widest focus:outline-none focus:border-indigo-500 transition-all ${
+                    theme === 'dark' ? 'bg-slate-950 border-white/5 text-white' : 'bg-slate-50 border-slate-200 text-slate-900'
+                  }`}
+                />
+                <div className="absolute right-4 top-1/2 -translate-y-1/2 text-[10px] font-black text-indigo-400 bg-indigo-500/10 px-2 py-1 rounded">
+                  {getCardBrand(cardNumber)}
                 </div>
               </div>
 
@@ -502,7 +514,19 @@ export const PaymentGateways: React.FC<PaymentGatewaysProps> = ({
 
             <div className="space-y-4">
               <div>
-                <label className="block text-[10px] font-black uppercase tracking-wider text-slate-500 mb-2">PayPal Email Address</label>
+                <div className="flex items-center justify-between mb-2">
+                  <label className="block text-[10px] font-black uppercase tracking-wider text-slate-500">PayPal Email Address</label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPaypalEmail('buyer-sandbox@callingagent.agency');
+                      setPaypalPassword('SandboxPass123!');
+                    }}
+                    className="text-[10px] font-bold text-blue-400 hover:text-blue-300 underline cursor-pointer"
+                  >
+                    ⚡ Auto-fill PayPal Test Account
+                  </button>
+                </div>
                 <input 
                   type="email"
                   required
