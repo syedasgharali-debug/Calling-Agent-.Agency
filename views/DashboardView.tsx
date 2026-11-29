@@ -2616,7 +2616,7 @@ Provide ONLY the single crisp sentence. Do not include any quotes, markdown, or 
   const [newInvoiceEmail, setNewInvoiceEmail] = useState('');
   const [selectedInvoicePlan, setSelectedInvoicePlan] = useState('Starter');
   const [selectedInvoiceCycle, setSelectedInvoiceCycle] = useState<'Monthly' | 'Yearly'>('Monthly');
-  const [newInvoiceAmount, setNewInvoiceAmount] = useState('65.00'); // Starter Monthly rate default
+  const [newInvoiceAmount, setNewInvoiceAmount] = useState('49.00'); // Starter Monthly rate default
   const [newInvoiceStatus, setNewInvoiceStatus] = useState<'Paid' | 'Pending'>('Pending');
   const [newInvoiceDate, setNewInvoiceDate] = useState(() => {
     const today = new Date();
@@ -2661,7 +2661,7 @@ Provide ONLY the single crisp sentence. Do not include any quotes, markdown, or 
     setNewInvoiceEmail('');
     setSelectedInvoicePlan('Starter');
     setSelectedInvoiceCycle('Monthly');
-    setNewInvoiceAmount('45.00');
+    setNewInvoiceAmount('49.00');
     setNewInvoiceStatus('Pending');
 
     if (andSendEmail) {

@@ -144,7 +144,7 @@ const Pricing: React.FC<PricingProps> = ({ onNavigate, plans, theme = 'dark' }) 
         }`}>
           <button
             onClick={() => setIsYearly(false)}
-            className={`px-5 py-2 rounded-xl text-xs font-black uppercase tracking-wider transition-all ${
+            className={`px-5 py-2 rounded-xl text-xs font-black uppercase tracking-wider transition-all cursor-pointer ${
               !isYearly 
                 ? 'bg-gradient-to-r from-indigo-600 to-purple-600 text-white shadow-lg' 
                 : theme === 'dark' ? 'text-slate-400 hover:text-white' : 'text-slate-500 hover:text-slate-900'
@@ -154,7 +154,7 @@ const Pricing: React.FC<PricingProps> = ({ onNavigate, plans, theme = 'dark' }) 
           </button>
           <button
             onClick={() => setIsYearly(true)}
-            className={`px-5 py-2 rounded-xl text-xs font-black uppercase tracking-wider transition-all flex items-center space-x-1.5 ${
+            className={`px-5 py-2 rounded-xl text-xs font-black uppercase tracking-wider transition-all flex items-center space-x-1.5 cursor-pointer ${
               isYearly 
                 ? 'bg-gradient-to-r from-indigo-600 to-purple-600 text-white shadow-lg' 
                 : theme === 'dark' ? 'text-slate-400 hover:text-white' : 'text-slate-500 hover:text-slate-900'
@@ -280,7 +280,7 @@ const Pricing: React.FC<PricingProps> = ({ onNavigate, plans, theme = 'dark' }) 
               <div className="p-10 pt-0 relative z-10">
                 <button 
                   onClick={() => onNavigate('login')}
-                  className={`w-full py-3 rounded-xl font-bold text-sm tracking-tight transition-all shadow-xl active:scale-[0.98] ${
+                  className={`w-full py-3 rounded-xl font-bold text-sm tracking-tight transition-all shadow-xl active:scale-[0.98] cursor-pointer ${
                     plan.recommended
                       ? 'bg-gradient-to-r from-indigo-600 to-purple-600 text-white shadow-indigo-600/20 hover:shadow-indigo-600/35 hover:-translate-y-0.5'
                       : theme === 'dark'
@@ -412,7 +412,7 @@ const Pricing: React.FC<PricingProps> = ({ onNavigate, plans, theme = 'dark' }) 
               </div>
               <button 
                 onClick={() => setHasDedicatedSLA(!hasDedicatedSLA)}
-                className={`w-10 h-6 shrink-0 rounded-full p-1 transition-all ${
+                className={`w-10 h-6 shrink-0 rounded-full p-1 transition-all cursor-pointer ${
                   hasDedicatedSLA ? 'bg-indigo-600' : theme === 'dark' ? 'bg-slate-800' : 'bg-slate-200'
                 }`}
               >
@@ -432,7 +432,7 @@ const Pricing: React.FC<PricingProps> = ({ onNavigate, plans, theme = 'dark' }) 
               </div>
               <button 
                 onClick={() => setUseOwnApiKeys(!useOwnApiKeys)}
-                className={`w-10 h-6 shrink-0 rounded-full p-1 transition-all ${
+                className={`w-10 h-6 shrink-0 rounded-full p-1 transition-all cursor-pointer ${
                   useOwnApiKeys ? 'bg-indigo-600' : theme === 'dark' ? 'bg-slate-800' : 'bg-slate-200'
                 }`}
               >
@@ -442,7 +442,7 @@ const Pricing: React.FC<PricingProps> = ({ onNavigate, plans, theme = 'dark' }) 
             
             <button 
               onClick={() => onNavigate('login')}
-              className="w-full py-3 bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-500 hover:to-purple-500 text-white rounded-xl font-bold text-sm tracking-tight transition-all shadow-xl shadow-indigo-600/10 active:scale-[0.98]"
+              className="w-full py-3 bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-500 hover:to-purple-500 text-white rounded-xl font-bold text-sm tracking-tight transition-all shadow-xl shadow-indigo-600/10 active:scale-[0.98] cursor-pointer"
             >
               Provision Custom Workspace
             </button>

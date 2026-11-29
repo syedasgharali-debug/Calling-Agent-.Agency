@@ -78,7 +78,7 @@ const Navbar: React.FC<NavbarProps> = ({ currentView, onNavigate, user, onLogout
             <button
               key={link.view}
               onClick={() => onNavigate(link.view)}
-              className={`px-4 py-2 rounded-full text-sm font-semibold transition-all duration-300 ${
+              className={`px-4 py-2 rounded-full text-sm font-semibold transition-all duration-300 cursor-pointer ${
                 currentView === link.view 
                   ? 'bg-indigo-600 text-white shadow-sm' 
                   : theme === 'dark'
@@ -95,7 +95,7 @@ const Navbar: React.FC<NavbarProps> = ({ currentView, onNavigate, user, onLogout
           {/* Theme Toggle Button */}
           <button
             onClick={onThemeToggle}
-            className={`p-2.5 rounded-xl transition-all duration-300 flex items-center justify-center border ${
+            className={`p-2.5 rounded-xl transition-all duration-300 flex items-center justify-center border cursor-pointer ${
               theme === 'dark'
                 ? 'bg-white/5 hover:bg-white/10 text-slate-300 hover:text-white border-white/10'
                 : 'bg-slate-100 hover:bg-slate-200 text-slate-600 hover:text-slate-900 border-slate-200 shadow-sm'
@@ -114,7 +114,7 @@ const Navbar: React.FC<NavbarProps> = ({ currentView, onNavigate, user, onLogout
               <>
                 <button 
                   onClick={() => onNavigate('dashboard')}
-                  className={`text-sm font-bold transition-colors ${
+                  className={`text-sm font-bold transition-colors cursor-pointer ${
                     currentView === 'dashboard' 
                       ? 'text-indigo-500' 
                       : theme === 'dark' 
@@ -126,7 +126,7 @@ const Navbar: React.FC<NavbarProps> = ({ currentView, onNavigate, user, onLogout
                 </button>
                 <button 
                   onClick={onLogout}
-                  className="text-sm font-bold text-red-500 hover:text-red-400 transition-colors"
+                  className="text-sm font-bold text-red-500 hover:text-red-400 transition-colors cursor-pointer"
                 >
                   Logout
                 </button>
@@ -135,7 +135,7 @@ const Navbar: React.FC<NavbarProps> = ({ currentView, onNavigate, user, onLogout
               <>
                 <button 
                   onClick={() => onNavigate('login')}
-                  className={`text-sm font-bold transition-colors ${
+                  className={`text-sm font-bold transition-colors cursor-pointer ${
                     theme === 'dark' 
                       ? 'text-slate-300 hover:text-white' 
                       : 'text-slate-600 hover:text-slate-900'
@@ -145,7 +145,7 @@ const Navbar: React.FC<NavbarProps> = ({ currentView, onNavigate, user, onLogout
                 </button>
                 <button 
                   onClick={() => onNavigate('login')}
-                  className="relative group overflow-hidden bg-indigo-600 text-white text-sm font-bold px-6 py-2.5 rounded-full shadow-xl shadow-indigo-500/20 active:scale-95 transition-all"
+                  className="relative group overflow-hidden bg-indigo-600 text-white text-sm font-bold px-6 py-2.5 rounded-full shadow-xl shadow-indigo-500/20 active:scale-95 transition-all cursor-pointer"
                 >
                   <span className="relative z-10">Get Started</span>
                   <div className="absolute inset-0 bg-gradient-to-r from-purple-600 to-indigo-600 opacity-0 group-hover:opacity-100 transition-opacity duration-300"></div>
@@ -156,7 +156,7 @@ const Navbar: React.FC<NavbarProps> = ({ currentView, onNavigate, user, onLogout
 
           {/* Mobile Menu Toggle */}
           <button 
-            className={`lg:hidden w-10 h-10 flex items-center justify-center rounded-xl border ${
+            className={`lg:hidden w-10 h-10 flex items-center justify-center rounded-xl border cursor-pointer ${
               theme === 'dark'
                 ? 'text-white bg-white/5 border-white/10'
                 : 'text-slate-900 bg-slate-100 border-slate-200'

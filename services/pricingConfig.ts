@@ -11,8 +11,8 @@ export const PLANS: Plan[] = [
   {
     id: 'starter',
     name: 'Starter',
-    price: 99,
-    yearlyPrice: 950,
+    price: 49,
+    yearlyPrice: 470,
     mins: 500,
     agents: 2,
     numbers: 1,
@@ -25,8 +25,8 @@ export const PLANS: Plan[] = [
   {
     id: 'pro',
     name: 'Pro',
-    price: 249,
-    yearlyPrice: 2390,
+    price: 149,
+    yearlyPrice: 1430,
     mins: 2500,
     agents: 8,
     numbers: 3,
@@ -38,8 +38,8 @@ export const PLANS: Plan[] = [
   {
     id: 'business',
     name: 'Business',
-    price: 499,
-    yearlyPrice: 4790,
+    price: 249,
+    yearlyPrice: 2390,
     mins: 6000,
     agents: 20,
     numbers: 10,

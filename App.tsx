@@ -78,6 +78,9 @@ const App: React.FC = () => {
     try {
       localStorage.setItem('dashboard-theme', theme);
     } catch (e) {}
+    document.documentElement.style.colorScheme = theme;
+    document.documentElement.classList.toggle('dark', theme === 'dark');
+    document.documentElement.classList.toggle('light', theme === 'light');
   }, [theme]);
 
   const [plans, setPlans] = useState<Plan[]>(PLANS);

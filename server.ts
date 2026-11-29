@@ -157,11 +157,14 @@ async function startServer() {
   let wss;
   try {
     wss = new WebSocketServer({ server });
+    wss.on("error", (err) => {
+      console.error("WebSocket server error:", err);
+    });
     console.log("WebSocket server initialized.");
   } catch (e) {
     console.error("WebSocket server initialization failed, proceeding without it:", e);
   }
-  const PORT = Number(process.env.PORT || 3000);
+  const PORT = process.env.NODE_ENV === "production" ? Number(process.env.PORT || 3000) : 3000;
 
   app.use(express.json());
   app.use(express.urlencoded({ extended: true }));
@@ -773,7 +776,7 @@ async function startServer() {
   if (process.env.NODE_ENV !== "production") {
     const { createServer: createViteServer } = await import("vite");
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: { middlewareMode: true, hmr: false },
       appType: "spa",
     });
     app.use(vite.middlewares);
