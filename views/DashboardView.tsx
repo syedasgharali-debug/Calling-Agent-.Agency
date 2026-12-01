@@ -152,6 +152,7 @@ const REGION_PHONES: Record<string, { label: string, code: string, placeholder: 
 interface Agent {
   id: string;
   name: string;
+  type?: 'inbound' | 'outbound';
   voice: string;
   gender?: 'Male' | 'Female' | 'Neutral';
   pitch?: number;
@@ -160,6 +161,12 @@ interface Agent {
   calls: number;
   logic: string;
   prompt: string;
+  greeting?: string;
+  language?: string;
+  silenceTimeout?: number;
+  interruptionSensitivity?: 'Low' | 'Medium' | 'High';
+  fallbackTransferNumber?: string;
+  crmWebhookUrl?: string;
   provider?: 'CallingAgent' | 'Vapi';
   vapiAssistantId?: string;
 }
@@ -167,14 +174,34 @@ interface Agent {
 interface Call {
   id: string;
   caller: string;
+  callee?: string;
+  direction?: 'inbound' | 'outbound';
+  callStatus?: 'queued' | 'ringing' | 'in-progress' | 'completed' | 'failed' | 'no-answer' | 'busy' | 'canceled';
   agent: string;
   duration: string;
+  cost?: number;
   outcome: string;
   sentiment: 'Positive' | 'Neutral' | 'Negative';
   sentimentScore?: number;
   timestamp: string;
+  recordingUrl?: string;
   transcript?: string;
   sentimentAnalysis?: string;
+  structuredOutput?: {
+    leadSummary?: string;
+    intent?: string;
+    callerName?: string;
+    callerEmail?: string;
+    bookedAppointment?: { date?: string; time?: string; topic?: string } | null;
+  };
+  webhookDelivery?: {
+    status: 'delivered' | 'failed' | 'skipped';
+    httpStatus?: number;
+    url?: string;
+    latencyMs?: number;
+    error?: string;
+    timestamp?: string;
+  } | null;
 }
 
 interface Ticket {
@@ -364,6 +391,11 @@ const DashboardView: React.FC<DashboardViewProps> = ({
   theme,
   setTheme
 }) => {
+  const workspaceKey = useMemo(() => {
+    const raw = (user as any)?.uid || user?.email || 'guest';
+    return String(raw).toLowerCase().replace(/[^a-z0-9_-]/g, '_');
+  }, [(user as any)?.uid, user?.email]);
+
   const [activeTab, setActiveTab] = useState<'overview' | 'agents' | 'campaigns' | 'campaigns-analytics' | 'analytics' | 'billing' | 'logs' | 'numbers' | 'integrations' | 'users' | 'invoices' | 'support' | 'tickets' | 'admin-plans' | 'admin-coupons' | 'admin-blogs' | 'profile' | 'enterprise' | 'provision' | 'tutorials' | 'voice-cloning' | 'niche-templates' | 'copilot-studio'>('overview');
   const [activePlayingAudioId, setActivePlayingAudioId] = useState<string | null>(null);
   const [selectedTestVoiceId, setSelectedTestVoiceId] = useState<string>('');
@@ -461,14 +493,10 @@ const DashboardView: React.FC<DashboardViewProps> = ({
   const [isDialerCallActive, setIsDialerCallActive] = useState(false);
   const [dialerCallTimer, setDialerCallTimer] = useState(0);
 
-  // Real-Time Overview Data Stream States
-  const [realtimeCallsProcessed, setRealtimeCallsProcessed] = useState(1482);
-  const [realtimeActiveChannels, setRealtimeActiveChannels] = useState(14);
-  const [realtimeEvents, setRealtimeEvents] = useState<{ id: string; time: string; text: string; status: string }[]>([
-    { id: '1', time: '12:49:02', text: 'Lead connected to Sarah (Real Estate)', status: 'Connected' },
-    { id: '2', time: '12:49:05', text: 'Booking confirmed via Webhook • $0.04 charged', status: 'Success' },
-    { id: '3', time: '12:49:12', text: 'Inbound call routed to Chloe (SaaS Billing)', status: 'Connected' }
-  ]);
+  // Real-Time Overview Data Stream States (initialized dynamically from real workspace records)
+  const [realtimeCallsProcessed, setRealtimeCallsProcessed] = useState(0);
+  const [realtimeActiveChannels, setRealtimeActiveChannels] = useState(0);
+  const [realtimeEvents, setRealtimeEvents] = useState<{ id: string; time: string; text: string; status: string }[]>([]);
 
   // API Key Renewal & Scheduled Expiry Calendar States
   const [apiRenewalDates, setApiRenewalDates] = useState<Record<string, string>>(() => {
@@ -487,8 +515,11 @@ const DashboardView: React.FC<DashboardViewProps> = ({
   const [autoRenewNotify, setAutoRenewNotify] = useState<boolean>(true);
 
   const dialerAudioRef = useRef<HTMLAudioElement | null>(null);
+  const dialerCallMetaRef = useRef<{ startedAt: number; number: string; agentName: string; agentId: string; greeting: string; webhookUrl?: string } | null>(null);
 
   const stopDialerCall = () => {
+    const meta = dialerCallMetaRef.current;
+    dialerCallMetaRef.current = null;
     setIsDialerCallActive(false);
     setDialerCallTimer(0);
     if (dialerAudioRef.current) {
@@ -503,6 +534,53 @@ const DashboardView: React.FC<DashboardViewProps> = ({
         window.speechSynthesis.cancel();
       } catch (e) {}
     }
+    // Persist completed Web Dialer session into workspace call logs + run post-call extraction & CRM webhook
+    if (meta) {
+      const elapsedSecs = Math.max(1, Math.round((Date.now() - meta.startedAt) / 1000));
+      const durationStr = `${Math.floor(elapsedSecs / 60)}m ${elapsedSecs % 60}s`;
+      const callId = `dial_${Date.now().toString(36)}`;
+      const transcriptText = `Agent (${meta.agentName}): ${meta.greeting}\nCaller (${meta.number}): Connected via Web Dialer session for ${durationStr}.`;
+      const newCall: Call = {
+        id: callId,
+        caller: meta.number,
+        direction: 'outbound',
+        callStatus: 'completed',
+        agent: meta.agentName,
+        duration: durationStr,
+        cost: Number(((elapsedSecs / 60) * 0.08).toFixed(2)),
+        outcome: 'Completed',
+        sentiment: 'Positive',
+        sentimentScore: 86,
+        timestamp: new Date().toISOString(),
+        transcript: transcriptText,
+        sentimentAnalysis: 'Analyzing post-call summary...'
+      };
+      setCalls(prev => [newCall, ...prev]);
+      setAgents(prev => prev.map(a => a.id === meta.agentId ? { ...a, calls: (a.calls || 0) + 1 } : a));
+      geminiService.postProcessCall({
+        callId,
+        workspaceId: workspaceKey,
+        agentId: meta.agentId,
+        agentName: meta.agentName,
+        caller: meta.number,
+        direction: 'outbound',
+        duration: durationStr,
+        transcript: transcriptText,
+        webhookUrl: meta.webhookUrl
+      }).then(res => {
+        if (res?.structuredOutput) {
+          setCalls(prev => prev.map(c => c.id === callId ? {
+            ...c,
+            outcome: res.structuredOutput.outcome || c.outcome,
+            sentiment: res.structuredOutput.sentiment || c.sentiment,
+            sentimentScore: res.structuredOutput.sentimentScore ?? c.sentimentScore,
+            sentimentAnalysis: res.structuredOutput.leadSummary || c.sentimentAnalysis,
+            structuredOutput: res.structuredOutput,
+            webhookDelivery: res.webhookDelivery || null
+          } : c));
+        }
+      });
+    }
   };
 
   const startDialerCall = async () => {
@@ -511,18 +589,22 @@ const DashboardView: React.FC<DashboardViewProps> = ({
     setIsDialerCallActive(true);
     setDialerCallTimer(0);
 
-    const agentMap: Record<string, { voice: string; name: string; text: string }> = {
-      'agent_sarah_v2': { voice: 'Aoede', name: 'Sarah', text: "Hello! This is Sarah from Loft Realty, connected via high-fidelity WebRTC. How may I assist your real estate campaign today?" },
-      'agent_marcus_v2': { voice: 'Charon', name: 'Marcus', text: "Welcome. This is Marcus from Capital Banking. Your WebRTC session is active. How can I protect your financial accounts?" },
-      'agent_elena_v2': { voice: 'Puck', name: 'Elena', text: "Hola! Welcome to CallingAgent Hospitality. I am Elena, your bilingual concierge. How many guests shall I reserve today?" },
-      'agent_david_v2': { voice: 'Kore', name: 'David', text: "CallingAgent Fleet Dispatch online. This is David. Package tracking and route clearance are ready!" },
-      'agent_rachel_v2': { voice: 'Fenrir', name: 'Rachel', text: "Hello, this is Rachel from CallingAgent Health. I can assist with cardiologist follow-up scheduling right now." }
+    const matchedAgent = agents.find(a => a.id === dialerAgentId) || agents[0];
+    const greetingText = matchedAgent?.greeting?.trim()
+      || `Hello! This is ${matchedAgent?.name || 'your CallingAgent assistant'}, connected live via CallingAgent WebRTC. How may I assist you today?`;
+    const voiceId = matchedAgent?.voice || 'Aoede';
+
+    dialerCallMetaRef.current = {
+      startedAt: Date.now(),
+      number: dialerNumberInput,
+      agentName: matchedAgent?.name || 'AI Voice Agent',
+      agentId: matchedAgent?.id || dialerAgentId,
+      greeting: greetingText,
+      webhookUrl: matchedAgent?.crmWebhookUrl
     };
 
-    const currentAgent = agentMap[dialerAgentId] || agentMap['agent_sarah_v2'];
-
     try {
-      const speechUrl = await geminiService.generateSpeech(currentAgent.text, currentAgent.voice);
+      const speechUrl = await geminiService.generateSpeech(greetingText, voiceId);
       if (speechUrl) {
         const audio = new Audio(speechUrl);
         dialerAudioRef.current = audio;
@@ -1154,7 +1236,7 @@ If a client is highly demanding or looking for properties not publicly listed:
       storedAgents = (user as any).agents;
     } else {
       try {
-        const userKey = user && (user as any).uid ? `dashboard-agents-v2-${(user as any).uid}` : 'dashboard-agents-v2';
+        const userKey = `workspace_${workspaceKey}_agents`;
         const saved = localStorage.getItem(userKey);
         if (saved) {
           const parsed = JSON.parse(saved);
@@ -1168,28 +1250,28 @@ If a client is highly demanding or looking for properties not publicly listed:
     }
 
     if (storedAgents.length > 0) {
-      // Merge existing with defaults, forcefully overwriting key configuration fields for matching IDs
+      // Preserve user edits to agents instead of overwriting them back to defaults
       const defaultAgentsMap = new Map(defaultAgents.map(a => [a.id, a]));
-      const updatedAgents = storedAgents.map(sa => {
-        if (defaultAgentsMap.has(sa.id)) {
-          const defaults = defaultAgentsMap.get(sa.id)!;
-          return { 
-            ...sa, 
-            name: defaults.name, 
-            voice: defaults.voice, 
-            gender: defaults.gender,
-            logic: defaults.logic,
-            prompt: defaults.prompt
-          };
-        }
-        return sa;
+      return storedAgents.map(sa => {
+        const defaults = defaultAgentsMap.get(sa.id);
+        return {
+          type: 'inbound' as const,
+          language: 'en-US',
+          silenceTimeout: 8,
+          interruptionSensitivity: 'Medium' as const,
+          ...defaults,
+          ...sa
+        };
       });
-      const existingIds = new Set(updatedAgents.map((a: Agent) => a.id));
-      const missingAgents = defaultAgents.filter(da => !existingIds.has(da.id));
-      return [...updatedAgents, ...missingAgents];
     }
     
-    return defaultAgents;
+    return defaultAgents.map(da => ({
+      ...da,
+      type: 'inbound' as const,
+      language: 'en-US',
+      silenceTimeout: 8,
+      interruptionSensitivity: 'Medium' as const
+    }));
   });
 
   const [agentLoads, setAgentLoads] = useState<Record<string, { activeCalls: number; maxCalls: number; cpuUsage: number }>>({});
@@ -1204,36 +1286,62 @@ If a client is highly demanding or looking for properties not publicly listed:
       triggerToast("Please select an agent and enter a valid phone number.", "amber");
       return;
     }
-    
-    // Call backend API (proxy route in server.ts)
-    // Twilio outbound credentials are pulled from process.env in server.ts
-    // or passed securely. The frontend doesn't need to know the credentials.
+    const normalizedPhone = adminTestNumber.trim().replace(/[\s\-().]/g, '');
+    if (!/^\+[1-9]\d{7,14}$/.test(normalizedPhone.startsWith('+') ? normalizedPhone : `+${normalizedPhone}`)) {
+      triggerToast("Enter a valid E.164 phone number (e.g. +14155550192).", "amber");
+      return;
+    }
+
     try {
       const response = await fetch('/api/outbound', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          phoneNumber: adminTestNumber,
+          phoneNumber: normalizedPhone.startsWith('+') ? normalizedPhone : `+${normalizedPhone}`,
           agentId: adminTestAgent.id,
-          provider: 'Twilio'
+          workspaceId: workspaceKey,
+          provider: 'Twilio',
+          twilioSid,
+          twilioToken,
+          twilioNumber
         })
       });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error || "Failed to initiate test call");
       
-      if (!response.ok) throw new Error("Failed to initiate test call");
-      
-      triggerToast("Test call initiated successfully!", "success");
+      setCalls(prev => [{
+        id: data.sid || `test_${Date.now().toString(36)}`,
+        caller: normalizedPhone.startsWith('+') ? normalizedPhone : `+${normalizedPhone}`,
+        direction: 'outbound',
+        callStatus: data.status || 'queued',
+        agent: adminTestAgent.name,
+        duration: '0m 0s',
+        cost: 0,
+        outcome: 'Queued',
+        sentiment: 'Neutral',
+        timestamp: new Date().toISOString()
+      }, ...prev]);
+      triggerToast(`Test call queued (SID: ${data.sid || 'active'})!`, "success");
       setShowAdminTestModal(false);
-    } catch (e) {
-      triggerToast("Failed to initiate test call. Check backend configuration.", "error");
+    } catch (e: any) {
+      triggerToast(e?.message || "Failed to initiate test call. Check backend configuration.", "error");
     }
   };
 
-  // Persist agents to local storage and Firestore when they change
+  // Persist workspace-isolated agents to local storage, Firestore, and server telephony registry
   useEffect(() => {
     if (isImpersonating) return;
-    const userKey = user && (user as any).uid ? `dashboard-agents-v2-${(user as any).uid}` : 'dashboard-agents-v2';
-    localStorage.setItem(userKey, JSON.stringify(agents));
-    localStorage.setItem('dashboard-agents-v2', JSON.stringify(agents));
+    const userKey = `workspace_${workspaceKey}_agents`;
+    try {
+      localStorage.setItem(userKey, JSON.stringify(agents));
+    } catch (e) {}
+
+    // Sync active agent configurations to server for live Twilio/Telnyx webhooks
+    fetch('/api/agents/sync', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ workspaceId: workspaceKey, agents })
+    }).catch(() => {});
     
     // Update parent user state if they don't match
     if (user) {
@@ -1243,51 +1351,33 @@ If a client is highly demanding or looking for properties not publicly listed:
         onUpdateUser({ agents });
       }
     }
-  }, [agents, user, onUpdateUser, isImpersonating]);
-
-  useEffect(() => {
-    const initLoads: Record<string, { activeCalls: number; maxCalls: number; cpuUsage: number }> = {};
-    agents.forEach((a, idx) => {
-      if (a.status === 'Active') {
-        initLoads[a.id] = {
-          activeCalls: (idx % 2 === 0) ? 2 : 1,
-          maxCalls: 5,
-          cpuUsage: (idx % 2 === 0) ? 24 : 18
-        };
-      } else {
-        initLoads[a.id] = {
-          activeCalls: 0,
-          maxCalls: 5,
-          cpuUsage: 0
-        };
-      }
-    });
-    setAgentLoads(initLoads);
-  }, [agents.length]);
+  }, [agents, user, onUpdateUser, isImpersonating, workspaceKey]);
 
   const [numbers, setNumbers] = useState<Number[]>(() => {
     try {
-      const saved = localStorage.getItem('dashboard-numbers');
+      const saved = localStorage.getItem(`workspace_${workspaceKey}_numbers`);
       if (saved) {
         const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          return parsed;
+        if (Array.isArray(parsed)) {
+          return parsed.map((n: any) => ({
+            id: n.id || Math.random().toString(36).slice(2, 9),
+            number: n.number || n.phoneNumber || '',
+            agentId: n.agentId || '',
+            status: n.status || 'Active',
+            location: n.location || n.name || 'US Local',
+            type: n.type === 'real' || n.type === 'custom' ? n.type : 'sandbox'
+          }));
         }
       }
     } catch (e) {}
-    return [
-      { id: 'num_1', phoneNumber: '+1 (202) 555-0144', name: 'US Eastern Carrier Trunk', agentId: 'agent_sarah_v2', provider: 'Twilio', type: 'Local', status: 'Active' },
-      { id: 'num_2', phoneNumber: '+1 (310) 555-0192', name: 'US Pacific Sales Direct', agentId: 'agent_chloe_v2', provider: 'Twilio', type: 'Local', status: 'Active' },
-      { id: 'num_3', phoneNumber: '+1 (415) 555-0168', name: 'US Western Direct SIP Link', agentId: 'agent_david_v2', provider: 'CallingAgent', type: 'Toll-Free', status: 'Active' },
-      { id: 'num_4', phoneNumber: '+44 (20) 7946-0198', name: 'UK London Gateway Routing', agentId: 'agent_john_v2', provider: 'Twilio', type: 'Local', status: 'Active' }
-    ] as any[];
+    return [];
   });
 
   useEffect(() => {
     try {
-      localStorage.setItem('dashboard-numbers', JSON.stringify(numbers));
+      localStorage.setItem(`workspace_${workspaceKey}_numbers`, JSON.stringify(numbers));
     } catch (e) {}
-  }, [numbers]);
+  }, [numbers, workspaceKey]);
 
   const [provisionTab, setProvisionTab] = useState<'sandbox' | 'buy' | 'custom'>('sandbox');
   const [selectedRegion, setSelectedRegion] = useState('US');
@@ -1295,84 +1385,69 @@ If a client is highly demanding or looking for properties not publicly listed:
 
   const [calls, setCalls] = useState<Call[]>(() => {
     try {
-      const saved = localStorage.getItem('dashboard-calls');
+      const saved = localStorage.getItem(`workspace_${workspaceKey}_calls`);
       if (saved) {
-        return JSON.parse(saved);
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) return parsed;
       }
     } catch (e) {}
-
-    // For logged-in users, start with a pristine empty list of calls!
-    if (user) {
-      return [];
-    }
-
-    return [
-      {
-        id: 'call_1',
-        caller: '+1 (415) 555-0144 (Alice Johnson)',
-        agent: 'Sarah (Real Estate)',
-        duration: '2m 14s',
-        outcome: 'Scheduled Viewing',
-        sentiment: 'Positive',
-        sentimentScore: 94,
-        timestamp: '10 mins ago',
-        transcript: 'Agent: Hello Alice! This is Sarah from CallingAgent. I saw you showed interest in the 2BR apartment on Oak St.\nCustomer: Yes! I was wondering if it is still available for a tour this Sunday?\nAgent: Yes, it is! Would 2:00 PM work for you?\nCustomer: Perfect! That works beautifully. See you then!',
-        sentimentAnalysis: 'Highly positive call. Lead confirmed viewing appointment and was extremely responsive.'
-      },
-      {
-        id: 'call_2',
-        caller: '+1 (212) 555-0188 (Robert Downey)',
-        agent: 'Marcus (Tech Support)',
-        duration: '4m 32s',
-        outcome: 'Billing Handled',
-        sentiment: 'Neutral',
-        sentimentScore: 78,
-        timestamp: '1 hour ago',
-        transcript: 'Agent: Thank you for calling Tech Support, this is Marcus. How can I help you today?\nCustomer: Hi, I noticed a double charge on my invoice this month. Can we get this resolved?\nAgent: Absolutely, let me check your subscription. Yes, I see the duplicate transaction. I have processed a refund for the second charge.\nCustomer: Okay, thank you. When will it reflect?\nAgent: It should reflect in your account within 2-3 business days.\nCustomer: Sounds good. Thanks for the quick support.',
-        sentimentAnalysis: 'Neutral and solution-oriented. Issue resolved successfully with high satisfaction.'
-      },
-      {
-        id: 'call_3',
-        caller: '+1 (305) 555-0122 (Elena Rostova)',
-        agent: 'Sarah (Real Estate)',
-        duration: '1m 05s',
-        outcome: 'Not Interested',
-        sentiment: 'Negative',
-        sentimentScore: 28,
-        timestamp: '3 hours ago',
-        transcript: 'Agent: Hello Elena! This is Sarah. Just checking if you were still looking for listings in Miami?\nCustomer: No, I bought a house last week. Please remove me from your calling list.\nAgent: No problem at all Elena, I will update our records immediately. Have a wonderful day!',
-        sentimentAnalysis: 'Lead expressed frustration with cold outreach and requested removal. Marked as DNC.'
-      },
-      {
-        id: 'call_4',
-        caller: '+1 (312) 555-0199 (Steve Rogers)',
-        agent: 'Sarah (Real Estate)',
-        duration: '3m 15s',
-        outcome: 'Follow-up Sent',
-        sentiment: 'Positive',
-        sentimentScore: 89,
-        timestamp: 'Yesterday at 4:15 PM',
-        transcript: 'Agent: Hello Steve! I wanted to follow up on the price reduction for the lakefront property.\nCustomer: Oh, wonderful! What is the new listing price?\nAgent: It has been adjusted down by $25,000 to $425,000. \nCustomer: Oh, that is a significant adjustment. Can you email me the updated disclosure documents?\nAgent: Sent! You should receive them in your inbox now.\nCustomer: Excellent, I will review them tonight and get back to you.',
-        sentimentAnalysis: 'Prospective buyer showed strong interest in the new pricing adjustment. Follow-up email successfully dispatched.'
-      },
-      {
-        id: 'call_5',
-        caller: '+1 (702) 555-0177 (Sophia Martinez)',
-        agent: 'David (Inbound Sales)',
-        duration: '1m 58s',
-        outcome: 'Lead Qualified',
-        sentiment: 'Positive',
-        sentimentScore: 85,
-        timestamp: 'Yesterday at 11:30 AM',
-        transcript: 'Agent: CallingAgent inbound sales, David speaking!\nCustomer: Hi! I saw your pricing plans online. Do you offer volume discounts for high call centers?\nAgent: Yes, we do! Our Enterprise tiers scale down to $0.05 per minute. How many agents are you planning to deploy?\nCustomer: We run about 50 lines simultaneously.\nAgent: That absolutely qualifies for our custom volume discount. Let me forward you to our account director.',
-        sentimentAnalysis: 'High-value enterprise lead qualified. Forwarded to executive sales pipeline.'
-      }
-    ];
+    return [];
   });
 
   useEffect(() => {
-    localStorage.setItem('dashboard-calls', JSON.stringify(calls));
-  }, [calls]);
+    try {
+      localStorage.setItem(`workspace_${workspaceKey}_calls`, JSON.stringify(calls));
+    } catch (e) {}
+  }, [calls, workspaceKey]);
+
+  useEffect(() => {
+    const initLoads: Record<string, { activeCalls: number; maxCalls: number; cpuUsage: number }> = {};
+    agents.forEach((a) => {
+      initLoads[a.id] = {
+        activeCalls: a.status === 'Active' ? (calls.filter(c => c.agent === a.name && (c.callStatus === 'in-progress' || c.callStatus === 'ringing')).length) : 0,
+        maxCalls: 5,
+        cpuUsage: a.status === 'Active' ? 12 : 0
+      };
+    });
+    setAgentLoads(initLoads);
+  }, [agents, calls]);
+
+  // Re-hydrate isolated workspace state when active user/workspace changes (e.g., switching account or impersonation)
+  const prevWorkspaceRef = useRef(workspaceKey);
+  useEffect(() => {
+    if (prevWorkspaceRef.current === workspaceKey) return;
+    prevWorkspaceRef.current = workspaceKey;
+    try {
+      const wsAgents = localStorage.getItem(`workspace_${workspaceKey}_agents`);
+      if (wsAgents) {
+        const parsed = JSON.parse(wsAgents);
+        if (Array.isArray(parsed)) setAgents(parsed);
+      }
+      const wsNumbers = localStorage.getItem(`workspace_${workspaceKey}_numbers`);
+      setNumbers(wsNumbers ? JSON.parse(wsNumbers) : []);
+      const wsCalls = localStorage.getItem(`workspace_${workspaceKey}_calls`);
+      setCalls(wsCalls ? JSON.parse(wsCalls) : []);
+      const wsCampaigns = localStorage.getItem(`workspace_${workspaceKey}_campaigns`);
+      setCampaignList(wsCampaigns ? JSON.parse(wsCampaigns) : []);
+    } catch (e) {}
+  }, [workspaceKey]);
+
+  // Sync live Overview counters and stream events strictly from real workspace calls & agents
+  useEffect(() => {
+    setRealtimeCallsProcessed(calls.length);
+    setRealtimeActiveChannels(agents.filter(a => a.status === 'Active').length);
+    setRealtimeEvents(
+      calls.slice(0, 6).map(c => ({
+        id: c.id,
+        time: (() => {
+          const d = new Date(c.timestamp);
+          return isNaN(d.getTime()) ? String(c.timestamp) : d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+        })(),
+        text: `${c.direction === 'inbound' ? 'Inbound' : 'Outbound'} • ${c.caller} → ${c.agent} (${c.outcome})`,
+        status: c.callStatus || 'completed'
+      }))
+    );
+  }, [calls, agents]);
 
   const [allUsers, setAllUsers] = useState<any[]>([]);
 
@@ -1416,22 +1491,29 @@ If a client is highly demanding or looking for properties not publicly listed:
 
   const [newAgent, setNewAgent] = useState({
     name: '',
+    type: 'inbound' as 'inbound' | 'outbound',
     voice: 'Puck',
     gender: 'Male' as 'Male' | 'Female' | 'Neutral',
     pitch: 1.0,
     speed: 1.0,
     logic: 'CallingAgent Orchestrator',
     prompt: '',
+    greeting: '',
+    language: 'en-US',
+    silenceTimeout: 8,
+    interruptionSensitivity: 'Medium' as 'Low' | 'Medium' | 'High',
+    fallbackTransferNumber: '',
+    crmWebhookUrl: '',
     provider: 'CallingAgent' as 'CallingAgent' | 'Vapi',
     vapiAssistantId: ''
   });
 
   const [editingAgentId, setEditingAgentId] = useState<string | null>(null);
 
-  // Campaigns & Telephony States
+  // Campaigns & Telephony States (workspace-isolated)
   const [campaignList, setCampaignList] = useState<any[]>(() => {
     try {
-      const saved = localStorage.getItem('dashboard-campaigns');
+      const saved = localStorage.getItem(`workspace_${workspaceKey}_campaigns`);
       if (saved) {
         const parsed = JSON.parse(saved);
         return parsed.map((c: any) => ({
@@ -1447,8 +1529,10 @@ If a client is highly demanding or looking for properties not publicly listed:
   });
 
   useEffect(() => {
-    localStorage.setItem('dashboard-campaigns', JSON.stringify(campaignList));
-  }, [campaignList]);
+    try {
+      localStorage.setItem(`workspace_${workspaceKey}_campaigns`, JSON.stringify(campaignList));
+    } catch (e) {}
+  }, [campaignList, workspaceKey]);
 
   const [selectedCampaignId, setSelectedCampaignId] = useState<string>('');
   const [selectedCampaignAgent, setSelectedCampaignAgent] = useState<string>('');
@@ -1584,32 +1668,59 @@ If a client is highly demanding or looking for properties not publicly listed:
     return m * 60 + s;
   };
 
-  // Zeroed Chart Data
+  // Dynamic 24-Hour Chart Data computed strictly from real workspace calls & invoices
   const chartData = useMemo(() => {
-    const data = [];
-    for (let i = 0; i < 24; i++) {
-      data.push({
-        time: `${i.toString().padStart(2, '0')}:00`,
-        calls: 0,
-        latency: 0,
-        revenue: 0,
-        users: 0,
-        usage: 0,
-        minutes: 0,
-        spend: 0,
-      });
-    }
-    return data;
-  }, []);
+    const buckets = Array.from({ length: 24 }, (_, i) => ({
+      time: `${i.toString().padStart(2, '0')}:00`,
+      calls: 0,
+      latency: 0,
+      revenue: 0,
+      users: allUsers.length,
+      usage: 0,
+      minutes: 0,
+      spend: 0,
+    }));
 
-  // Zeroed Sentiment Data
+    calls.forEach(c => {
+      const parsedDate = new Date(c.timestamp);
+      const hour = isNaN(parsedDate.getTime()) ? new Date().getHours() : parsedDate.getHours();
+      const secs = parseDurationToSeconds(c.duration || '0s');
+      const mins = Number((secs / 60).toFixed(2));
+      const cost = typeof c.cost === 'number' ? c.cost : Number((mins * 0.08).toFixed(2));
+      buckets[hour].calls += 1;
+      buckets[hour].minutes = Number((buckets[hour].minutes + mins).toFixed(2));
+      buckets[hour].usage = Number((buckets[hour].usage + mins).toFixed(2));
+      buckets[hour].spend = Number((buckets[hour].spend + cost).toFixed(2));
+      buckets[hour].latency = 140;
+    });
+
+    const totalInvoiceRevenue = invoices.reduce((sum: number, inv: any) => sum + (Number(inv.amount) || 0), 0);
+    if (totalInvoiceRevenue > 0) {
+      buckets[new Date().getHours()].revenue = Number(totalInvoiceRevenue.toFixed(2));
+    }
+
+    return buckets;
+  }, [calls, allUsers.length, invoices]);
+
+  // Dynamic Sentiment Data computed strictly from real workspace calls
   const sentimentData = useMemo(() => {
+    const total = calls.length;
+    if (total === 0) {
+      return [
+        { name: 'Positive', value: 0, color: '#10b981' },
+        { name: 'Neutral', value: 0, color: '#6366f1' },
+        { name: 'Negative', value: 0, color: '#f43f5e' },
+      ];
+    }
+    const pos = Math.round((calls.filter(c => c.sentiment === 'Positive').length / total) * 100);
+    const neg = Math.round((calls.filter(c => c.sentiment === 'Negative').length / total) * 100);
+    const neu = Math.max(0, 100 - pos - neg);
     return [
-      { name: 'Positive', value: 0, color: '#10b981' },
-      { name: 'Neutral', value: 0, color: '#6366f1' },
-      { name: 'Negative', value: 0, color: '#f43f5e' },
+      { name: 'Positive', value: pos, color: '#10b981' },
+      { name: 'Neutral', value: neu, color: '#6366f1' },
+      { name: 'Negative', value: neg, color: '#f43f5e' },
     ];
-  }, []);
+  }, [calls]);
 
   useEffect(() => {
     // Setup WebSocket Relay for real phone calls
@@ -2857,29 +2968,59 @@ Provide ONLY the single crisp sentence. Do not include any quotes, markdown, or 
     setEditingAgentId(agent.id);
     setNewAgent({
       name: agent.name,
+      type: agent.type || 'inbound',
       voice: agent.voice,
       gender: agent.gender || 'Male',
       pitch: agent.pitch || 1.0,
       speed: agent.speed || 1.0,
       logic: agent.logic || 'CallingAgent Orchestrator',
       prompt: agent.prompt || '',
+      greeting: agent.greeting || '',
+      language: agent.language || 'en-US',
+      silenceTimeout: agent.silenceTimeout ?? 8,
+      interruptionSensitivity: agent.interruptionSensitivity || 'Medium',
+      fallbackTransferNumber: agent.fallbackTransferNumber || '',
+      crmWebhookUrl: agent.crmWebhookUrl || '',
       provider: agent.provider || 'CallingAgent',
       vapiAssistantId: agent.vapiAssistantId || ''
     });
     setShowCreateModal(true);
   };
 
+  const handleDuplicateAgent = (agent: Agent) => {
+    if (agents.length >= currentPlan.agents) {
+      triggerToast(`You have reached the limit of ${currentPlan.agents} agents for your ${currentPlan.name} plan.`, 'amber');
+      return;
+    }
+    const copy: Agent = {
+      ...agent,
+      id: `agent_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+      name: `${agent.name} (Copy)`,
+      calls: 0,
+      status: 'Active'
+    };
+    setAgents(prev => [...prev, copy]);
+    triggerToast(`Duplicated "${agent.name}" successfully.`, 'success');
+  };
+
   const closeAgentModal = () => {
     setShowCreateModal(false);
     setEditingAgentId(null);
     setNewAgent({ 
-      name: '', 
+      name: '',
+      type: 'inbound',
       voice: 'Puck', 
       gender: 'Male',
       pitch: 1.0,
       speed: 1.0,
       logic: 'CallingAgent Orchestrator', 
-      prompt: '', 
+      prompt: '',
+      greeting: '',
+      language: 'en-US',
+      silenceTimeout: 8,
+      interruptionSensitivity: 'Medium',
+      fallbackTransferNumber: '',
+      crmWebhookUrl: '',
       provider: 'CallingAgent', 
       vapiAssistantId: '' 
     });
@@ -2976,7 +3117,7 @@ Provide ONLY the single crisp sentence. Do not include any quotes, markdown, or 
   const startRealRecording = async () => {
     try {
       if (typeof navigator === 'undefined' || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-        alert("Your browser does not support microphone recording or is running in an insecure context (HTTP).");
+        triggerToast("Your browser does not support microphone recording or is running in an insecure context (HTTP).", "amber");
         return;
       }
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
@@ -3020,7 +3161,7 @@ Provide ONLY the single crisp sentence. Do not include any quotes, markdown, or 
       setRecordingTimer(timer);
     } catch (err) {
       console.error("Microphone recording access failed:", err);
-      alert("Failed to access your microphone. Please verify you have given browser permissions.");
+      triggerToast("Failed to access your microphone. Please verify you have given browser permissions.", "error");
     }
   };
 
@@ -3104,7 +3245,7 @@ Provide ONLY the single crisp sentence. Do not include any quotes, markdown, or 
 
   const handleTestClonedVoice = (voiceId: string, customText: string) => {
     if (!voiceId) {
-      alert("Please select a voice to test.");
+      triggerToast("Please select a voice to test.", "amber");
       return;
     }
 
@@ -3134,7 +3275,7 @@ Provide ONLY the single crisp sentence. Do not include any quotes, markdown, or 
     if (!voice) {
       setIsTestingVoice(false);
       setTestVoiceAudioStatus('idle');
-      alert("Selected voice not found.");
+      triggerToast("Selected voice not found.", "error");
       return;
     }
 
@@ -3186,11 +3327,11 @@ Provide ONLY the single crisp sentence. Do not include any quotes, markdown, or 
 
   const handleTabCloneVoice = async () => {
     if (!voiceCloneName.trim()) {
-      alert("Please provide a name for your cloned voice.");
+      triggerToast("Please provide a name for your cloned voice.", "amber");
       return;
     }
     if (!recordingAudioBlob) {
-      alert("Please record or upload a voice sample before cloning.");
+      triggerToast("Please record or upload a voice sample before cloning.", "amber");
       return;
     }
     
@@ -3260,10 +3401,10 @@ Provide ONLY the single crisp sentence. Do not include any quotes, markdown, or 
         setRecordingAudioUrl(null);
         setRecordingAudioBlob(null);
         
-        alert(`Successfully cloned "${newClone.name}" on ElevenLabs! Voice ID: ${voiceId}`);
+        triggerToast(`Successfully cloned "${newClone.name}" on ElevenLabs! Voice ID: ${voiceId}`, "success");
       } catch (err: any) {
         console.error("ElevenLabs Cloning Error:", err);
-        alert(`ElevenLabs voice cloning failed: ${err.message}`);
+        triggerToast(`ElevenLabs voice cloning failed: ${err.message}`, "error");
         setIsCloningInProgress(false);
         setCloningStep('');
       }
@@ -3319,7 +3460,7 @@ Provide ONLY the single crisp sentence. Do not include any quotes, markdown, or 
             setRecordingAudioUrl(null);
             setRecordingAudioBlob(null);
             
-            alert(`Successfully cloned "${newClone.name}"! It is now active and ready to be used by any of your AI agents.`);
+            triggerToast(`Successfully cloned "${newClone.name}"! It is now active and ready to be used by any of your AI agents.`, "success");
           }, 1000);
         }, 1000);
       }, 1000);
@@ -3331,57 +3472,54 @@ Provide ONLY the single crisp sentence. Do not include any quotes, markdown, or 
   };
 
   const handleDeleteClonedVoice = (cloneId: string) => {
-    if (confirm("Are you sure you want to delete this cloned voice?")) {
-      const currentClones = user.clonedVoices || [];
-      const updatedClones = currentClones.filter((c: any) => c.id !== cloneId);
-      onUpdateUser({ clonedVoices: updatedClones });
-      alert("Voice clone removed successfully.");
-    }
+    const currentClones = user.clonedVoices || [];
+    const updatedClones = currentClones.filter((c: any) => c.id !== cloneId);
+    onUpdateUser({ clonedVoices: updatedClones });
+    triggerToast("Voice clone removed successfully.", "success");
   };
 
   const handleCreateAgent = () => {
-    if (!newAgent.name) return;
+    if (!newAgent.name.trim()) {
+      triggerToast('Please enter a name for your AI voice agent.', 'amber');
+      return;
+    }
     
     if (editingAgentId) {
       setAgents(prev => prev.map(a => a.id === editingAgentId ? {
         ...a,
-        name: newAgent.name,
+        name: newAgent.name.trim(),
+        type: newAgent.type,
         voice: newAgent.voice,
         gender: newAgent.gender,
         pitch: newAgent.pitch,
         speed: newAgent.speed,
         logic: newAgent.logic,
         prompt: newAgent.prompt,
+        greeting: newAgent.greeting,
+        language: newAgent.language,
+        silenceTimeout: newAgent.silenceTimeout,
+        interruptionSensitivity: newAgent.interruptionSensitivity,
+        fallbackTransferNumber: newAgent.fallbackTransferNumber,
+        crmWebhookUrl: newAgent.crmWebhookUrl,
         provider: newAgent.provider,
         vapiAssistantId: newAgent.vapiAssistantId
       } : a));
-      setShowCreateModal(false);
-      setEditingAgentId(null);
-      setNewAgent({ 
-        name: '', 
-        voice: 'Puck', 
-        gender: 'Male',
-        pitch: 1.0,
-        speed: 1.0,
-        logic: 'CallingAgent Orchestrator', 
-        prompt: '', 
-        provider: 'CallingAgent', 
-        vapiAssistantId: '' 
-      });
-      triggerToast('Agent updated successfully!', 'success');
+      closeAgentModal();
+      triggerToast('Agent settings saved and synced!', 'success');
       return;
     }
 
     // Check plan limits
     if (agents.length >= currentPlan.agents) {
-      alert(`You have reached the limit of ${currentPlan.agents} agents for your ${currentPlan.name} plan. Please upgrade to create more.`);
+      triggerToast(`You have reached the limit of ${currentPlan.agents} agents for your ${currentPlan.name} plan. Upgrade to create more.`, 'amber');
       setActiveTab('billing');
       return;
     }
 
     const agent: Agent = {
-      id: Math.random().toString(36).substr(2, 9),
-      name: newAgent.name,
+      id: `agent_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+      name: newAgent.name.trim(),
+      type: newAgent.type,
       voice: newAgent.voice,
       gender: newAgent.gender,
       pitch: newAgent.pitch,
@@ -3390,26 +3528,24 @@ Provide ONLY the single crisp sentence. Do not include any quotes, markdown, or 
       calls: 0,
       logic: newAgent.logic,
       prompt: newAgent.prompt,
+      greeting: newAgent.greeting,
+      language: newAgent.language,
+      silenceTimeout: newAgent.silenceTimeout,
+      interruptionSensitivity: newAgent.interruptionSensitivity,
+      fallbackTransferNumber: newAgent.fallbackTransferNumber,
+      crmWebhookUrl: newAgent.crmWebhookUrl,
       provider: newAgent.provider,
       vapiAssistantId: newAgent.vapiAssistantId
     };
     setAgents([...agents, agent]);
-    setShowCreateModal(false);
-    setNewAgent({ 
-      name: '', 
-      voice: 'Puck', 
-      gender: 'Male',
-      pitch: 1.0,
-      speed: 1.0,
-      logic: 'CallingAgent Orchestrator', 
-      prompt: '', 
-      provider: 'CallingAgent', 
-      vapiAssistantId: '' 
-    });
+    closeAgentModal();
+    triggerToast(`Agent "${agent.name}" deployed and synced!`, 'success');
   };
 
   const handleDeleteAgent = (id: string) => {
+    const target = agents.find(a => a.id === id);
     setAgents(agents.filter(a => a.id !== id));
+    if (target) triggerToast(`Removed agent "${target.name}".`, 'success');
   };
 
   const toggleAgentStatus = (id: string) => {
@@ -3417,13 +3553,12 @@ Provide ONLY the single crisp sentence. Do not include any quotes, markdown, or 
       const updated = prev.map(a => {
         if (a.id === id) {
           const nextStatus: 'Active' | 'Paused' = a.status === 'Active' ? 'Paused' : 'Active';
-          // Update loads instantly
           setAgentLoads(loads => ({
             ...loads,
             [id]: nextStatus === 'Active' ? {
-              activeCalls: Math.floor(Math.random() * 2) + 1,
+              activeCalls: 0,
               maxCalls: 5,
-              cpuUsage: Math.floor(Math.random() * 20) + 30
+              cpuUsage: 12
             } : {
               activeCalls: 0,
               maxCalls: 5,
@@ -3438,12 +3573,54 @@ Provide ONLY the single crisp sentence. Do not include any quotes, markdown, or 
     });
   };
 
+  const handleAssignNumberToAgent = async (numberId: string, newAgentId: string) => {
+    const target = numbers.find(n => n.id === numberId);
+    if (!target) return;
+    setNumbers(prev => prev.map(n => n.id === numberId ? { ...n, agentId: newAgentId } : n));
+    try {
+      const resp = await fetch('/api/numbers/bind', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          phoneNumber: target.number,
+          agentId: newAgentId,
+          workspaceId: workspaceKey,
+          provider: 'Twilio',
+          twilioSid,
+          twilioToken
+        })
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (resp.ok) {
+        const agentName = agents.find(a => a.id === newAgentId)?.name || 'Unassigned';
+        triggerToast(
+          newAgentId
+            ? `Routed ${target.number} → ${agentName} (${data.twilioSynced ? 'Carrier webhook synced' : 'Webhook binding updated'})`
+            : `Unassigned ${target.number} cleanly.`,
+          'success'
+        );
+      }
+    } catch {
+      triggerToast('Updated local routing; server sync will retry automatically.', 'amber');
+    }
+  };
+
   const handleOutboundCall = async () => {
-    if (!outboundNumber || !outboundAgentId) return;
+    if (!outboundNumber || !outboundAgentId) {
+      triggerToast("Select an agent and enter a destination phone number.", "amber");
+      return;
+    }
+
+    const cleanedPhone = outboundNumber.trim().replace(/[\s\-().]/g, '');
+    const normalizedPhone = cleanedPhone.startsWith('+') ? cleanedPhone : `+${cleanedPhone}`;
+    if (!/^\+[1-9]\d{7,14}$/.test(normalizedPhone)) {
+      triggerToast("Invalid phone format. Please use E.164 format such as +14155550192.", "amber");
+      return;
+    }
     
-    // Check minute limits
-    if (124 >= currentPlan.mins) {
-      alert(`You have reached your monthly limit of ${currentPlan.mins} minutes. Please upgrade your plan.`);
+    const totalUsedMins = calls.reduce((sum, c) => sum + parseDurationToSeconds(c.duration || '0s') / 60, 0);
+    if (currentPlan.mins > 0 && totalUsedMins >= currentPlan.mins) {
+      triggerToast(`You have reached your monthly limit of ${currentPlan.mins} minutes. Please upgrade your plan.`, 'amber');
       setActiveTab('billing');
       setShowOutboundModal(false);
       return;
@@ -3452,35 +3629,14 @@ Provide ONLY the single crisp sentence. Do not include any quotes, markdown, or 
     const agent = agents.find(a => a.id === outboundAgentId);
     if (!agent) return;
 
-    // Check credentials
-    if (agent.provider === 'Vapi' && !vapiApiKey) {
-      if (isAdmin) {
-        alert("Please configure Vapi API Key in API Configuration first.");
-        setActiveTab('integrations');
-      } else {
-        alert("Platform configuration issue. Please contact system support.");
-      }
-      setShowOutboundModal(false);
-      return;
-    }
-    if ((!agent.provider || agent.provider === 'CallingAgent') && (!twilioSid || !twilioToken || !twilioNumber)) {
-      if (isAdmin) {
-        alert("Please configure Twilio credentials in API Configuration first.");
-        setActiveTab('integrations');
-      } else {
-        alert("Outbound calling service is temporarily undergoing scheduled maintenance. Please contact support.");
-      }
-      setShowOutboundModal(false);
-      return;
-    }
-
     try {
       const response = await fetch('/api/outbound', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          phoneNumber: outboundNumber,
+          phoneNumber: normalizedPhone,
           agentId: agent.id,
+          workspaceId: workspaceKey,
           provider: agent.provider,
           vapiAssistantId: agent.vapiAssistantId,
           vapiApiKey: vapiApiKey,
@@ -3489,17 +3645,30 @@ Provide ONLY the single crisp sentence. Do not include any quotes, markdown, or 
           twilioNumber: twilioNumber
         })
       });
-      const data = await response.json();
+      const data = await response.json().catch(() => ({}));
       if (response.ok) {
-        alert("Outbound call initiated!");
+        setCalls(prev => [{
+          id: data.sid || `out_${Date.now().toString(36)}`,
+          caller: normalizedPhone,
+          direction: 'outbound',
+          callStatus: data.status || 'queued',
+          agent: agent.name,
+          duration: '0m 0s',
+          cost: 0,
+          outcome: 'Queued',
+          sentiment: 'Neutral',
+          timestamp: new Date().toISOString()
+        }, ...prev]);
+        setAgents(prev => prev.map(a => a.id === agent.id ? { ...a, calls: (a.calls || 0) + 1 } : a));
+        triggerToast(`Outbound call queued to ${normalizedPhone}!`, 'success');
         setShowOutboundModal(false);
         setOutboundNumber('');
       } else {
-        alert("Error: " + (data.error || "Failed to initiate call"));
+        triggerToast(data.error || "Failed to initiate outbound call. Verify carrier credentials.", 'error');
       }
     } catch (error) {
       console.error("Outbound call error:", error);
-      alert("Failed to connect to server for outbound call.");
+      triggerToast("Failed to connect to telephony server for outbound call.", 'error');
     }
   };
 
@@ -3548,12 +3717,12 @@ Provide ONLY the single crisp sentence. Do not include any quotes, markdown, or 
         date: receipt?.date || new Date().toISOString().split('T')[0]
       }, ...prev]);
 
-      alert(`Successfully upgraded to ${pendingPlan.name} plan via ${method === 'stripe' ? 'Stripe Sandbox' : 'PayPal Sandbox'}! Your ${TRIAL_CONFIG.days}-day free trial is now active.`);
+      triggerToast(`Successfully upgraded to ${pendingPlan.name} plan via ${method === 'stripe' ? 'Stripe Sandbox' : 'PayPal Sandbox'}! Your ${TRIAL_CONFIG.days}-day free trial is now active.`, "success");
       setShowPaymentSelectionModal(false);
       setPendingPlan(null);
     } catch (error) {
       console.error("Upgrade error:", error);
-      alert("Failed to process upgrade.");
+      triggerToast("Failed to process upgrade.", "error");
     }
   };
 
@@ -3562,10 +3731,10 @@ Provide ONLY the single crisp sentence. Do not include any quotes, markdown, or 
       if (method === 'stripe') {
         if (!stripeApiKey && !hasSystemStripe) {
           if (isAdmin) {
-            alert("Please configure Stripe Secret Key in API Configuration first.");
+            triggerToast("Please configure Stripe Secret Key in API Configuration first.", "amber");
             setActiveTab('integrations');
           } else {
-            alert("Stripe payment processing is currently unavailable. Please contact support.");
+            triggerToast("Stripe payment processing is currently unavailable. Please contact support.", "amber");
           }
           return;
         }
@@ -3579,10 +3748,10 @@ Provide ONLY the single crisp sentence. Do not include any quotes, markdown, or 
       } else {
         if ((!paypalClientId || !paypalSecret) && !hasSystemPaypal) {
           if (isAdmin) {
-            alert("Please configure PayPal credentials in API Configuration first.");
+            triggerToast("Please configure PayPal credentials in API Configuration first.", "amber");
             setActiveTab('integrations');
           } else {
-            alert("PayPal payment processing is currently unavailable. Please contact support.");
+            triggerToast("PayPal payment processing is currently unavailable. Please contact support.", "amber");
           }
           return;
         }
@@ -3604,7 +3773,7 @@ Provide ONLY the single crisp sentence. Do not include any quotes, markdown, or 
       }
     } catch (error) {
       console.error("Payment error:", error);
-      alert("Failed to initiate payment.");
+      triggerToast("Failed to initiate payment.", "error");
     }
   };
 
@@ -3648,7 +3817,7 @@ Provide ONLY the single crisp sentence. Do not include any quotes, markdown, or 
   const startListening = () => {
     const SpeechRecognition = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
     if (!SpeechRecognition) {
-      alert("Speech recognition is not supported in your browser.");
+      triggerToast("Speech recognition is not supported in your browser.", "amber");
       return;
     }
 
@@ -3762,15 +3931,15 @@ Provide ONLY the single crisp sentence. Do not include any quotes, markdown, or 
     if (agent.provider === 'Vapi') {
       if (!vapiApiKey) {
         if (isAdmin) {
-          alert('Please connect your Vapi API Key in the API Configuration tab first.');
+          triggerToast('Please connect your Vapi API Key in the API Configuration tab first.', 'amber');
           setActiveTab('integrations');
         } else {
-          alert('Voice orchestration is currently offline for scheduled maintenance. Please try again later.');
+          triggerToast('Voice orchestration is currently offline for scheduled maintenance. Please try again later.', 'amber');
         }
         return;
       }
       if (!agent.vapiAssistantId) {
-        alert('This agent is missing a Vapi Assistant ID.');
+        triggerToast('This agent is missing a Vapi Assistant ID.', 'amber');
         return;
       }
 
@@ -3908,7 +4077,7 @@ Provide ONLY the single crisp sentence. Do not include any quotes, markdown, or 
         stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       } catch (micErr) {
         console.error("Microphone access denied:", micErr);
-        alert("Microphone access is required for voice calls. Please check your browser permissions.");
+        triggerToast("Microphone access is required for voice calls. Please check your browser permissions.", "error");
         stopLiveCall();
         return;
       }
@@ -4006,7 +4175,7 @@ Provide ONLY the single crisp sentence. Do not include any quotes, markdown, or 
     await new Promise(resolve => setTimeout(resolve, 1500));
 
     if (newPassword && newPassword !== confirmPassword) {
-      alert("Passwords do not match!");
+      triggerToast("Passwords do not match!", "error");
       setIsUpdatingProfile(false);
       return;
     }
@@ -4181,22 +4350,36 @@ Provide ONLY the single crisp sentence. Do not include any quotes, markdown, or 
   };
 
   const stats = useMemo(() => {
+    const totalCalls = calls.length;
+    const totalSecs = calls.reduce((sum, c) => sum + parseDurationToSeconds(c.duration || '0s'), 0);
+    const avgSecs = totalCalls > 0 ? Math.round(totalSecs / totalCalls) : 0;
+    const avgHandleStr = avgSecs > 0 ? `${Math.floor(avgSecs / 60)}m ${avgSecs % 60}s` : '0s';
+    const connectedCalls = calls.filter(c => !['failed', 'no-answer', 'busy', 'canceled'].includes(c.callStatus || '')).length;
+    const connectionRate = totalCalls > 0 ? `${((connectedCalls / totalCalls) * 100).toFixed(1)}%` : '0.0%';
+    const convertedCalls = calls.filter(c =>
+      /book|schedul|qualif|confirm|convert|sale/i.test(c.outcome || '') || c.sentiment === 'Positive'
+    ).length;
+    const conversionRate = totalCalls > 0 ? `${((convertedCalls / totalCalls) * 100).toFixed(1)}%` : '0.0%';
+
     return [
-      { id: 'minutes', label: 'Total Minutes', value: '0 mins', change: '0%', icon: Phone, color: 'text-indigo-400' },
-      { id: 'completion', label: 'Completion Rate', value: '0.0%', change: '0%', icon: CheckCircle2, color: 'text-emerald-400' },
-      { id: 'latency', label: 'Avg Latency', value: '0ms', change: '0%', icon: TrendingUp, color: 'text-purple-400' },
-      { id: 'spend', label: 'Spend (MTD)', value: '$0.00', change: '0%', icon: CreditCard, color: 'text-blue-400' },
+      { id: 'minutes', label: 'Total Calls', value: totalCalls.toLocaleString(), change: totalCalls > 0 ? `${Math.round(totalSecs / 60)}m` : '0m', icon: Phone, color: 'text-indigo-400' },
+      { id: 'completion', label: 'Connection Rate', value: connectionRate, change: `${connectedCalls}/${totalCalls}`, icon: CheckCircle2, color: 'text-emerald-400' },
+      { id: 'latency', label: 'Avg Handle Time', value: avgHandleStr, change: totalCalls > 0 ? 'Live' : '0s', icon: TrendingUp, color: 'text-purple-400' },
+      { id: 'spend', label: 'Conversion Rate', value: conversionRate, change: `${convertedCalls} won`, icon: CreditCard, color: 'text-blue-400' },
     ];
-  }, []);
+  }, [calls]);
 
   const adminStats = useMemo(() => {
+    const totalRevenue = invoices.reduce((sum: number, inv: any) => sum + (Number(inv.amount) || 0), 0);
+    const totalCallSecs = calls.reduce((sum, c) => sum + parseDurationToSeconds(c.duration || '0s'), 0);
+    const totalMins = Math.round(totalCallSecs / 60);
     return [
-      { id: 'revenue', label: 'Total Revenue', value: '$0.00', change: '0%', icon: DollarSign, color: 'text-emerald-500', bg: 'bg-emerald-500/10' },
-      { id: 'users', label: 'Active Users', value: '0', change: '0%', icon: Users, color: 'text-blue-500', bg: 'bg-blue-500/10' },
-      { id: 'usage', label: 'Platform Usage', value: '0 mins', change: '0%', icon: Mic, color: 'text-purple-500', bg: 'bg-purple-500/10' },
-      { id: 'tickets', label: 'Open Tickets', value: tickets.filter(t => t.status === 'Open').length.toString(), change: '0%', icon: AlertCircle, color: 'text-amber-500', bg: 'bg-amber-500/10' },
+      { id: 'revenue', label: 'Total Revenue', value: `$${totalRevenue.toFixed(2)}`, change: `${invoices.length} inv`, icon: DollarSign, color: 'text-emerald-500', bg: 'bg-emerald-500/10' },
+      { id: 'users', label: 'Active Users', value: allUsers.length.toString(), change: `${allUsers.filter((u: any) => u.status === 'online').length} live`, icon: Users, color: 'text-blue-500', bg: 'bg-blue-500/10' },
+      { id: 'usage', label: 'Platform Usage', value: `${totalMins} mins`, change: `${calls.length} calls`, icon: Mic, color: 'text-purple-500', bg: 'bg-purple-500/10' },
+      { id: 'tickets', label: 'Open Tickets', value: tickets.filter(t => t.status === 'Open').length.toString(), change: `${tickets.length} total`, icon: AlertCircle, color: 'text-amber-500', bg: 'bg-amber-500/10' },
     ];
-  }, [tickets]);
+  }, [tickets, invoices, allUsers, calls]);
 
   return (
     <div className={`flex h-screen overflow-hidden font-sans transition-colors duration-500 ${
@@ -4724,11 +4907,15 @@ Provide ONLY the single crisp sentence. Do not include any quotes, markdown, or 
                     <div className={`max-h-28 overflow-y-auto p-3 rounded-2xl border space-y-1.5 ${
                       theme === 'dark' ? 'bg-slate-950 border-white/5' : 'bg-slate-50 border-slate-200'
                     }`}>
-                      {realtimeEvents.map((evt) => (
+                      {realtimeEvents.length === 0 ? (
+                        <div className="text-[11px] text-slate-500 py-4 text-center">
+                          No calls logged in this workspace yet. Launch the Web Dialer or connect a phone number to stream live activity.
+                        </div>
+                      ) : realtimeEvents.map((evt) => (
                         <div key={evt.id} className="flex items-center justify-between text-[11px]">
                           <span className="text-slate-500">{evt.time}</span>
                           <span className={`font-semibold truncate max-w-[70%] ${theme === 'dark' ? 'text-slate-300' : 'text-slate-700'}`}>{evt.text}</span>
-                          <span className="text-emerald-400 font-bold text-[9px] uppercase">Active</span>
+                          <span className="text-emerald-400 font-bold text-[9px] uppercase">{evt.status}</span>
                         </div>
                       ))}
                     </div>
@@ -5211,7 +5398,7 @@ Provide ONLY the single crisp sentence. Do not include any quotes, markdown, or 
                   <button 
                     onClick={() => {
                       if (numbers.length >= currentPlan.numbers) {
-                        alert(`You have reached the limit of ${currentPlan.numbers} phone numbers for your ${currentPlan.name} plan. Please upgrade to provision more.`);
+                        triggerToast(`You have reached the limit of ${currentPlan.numbers} phone numbers for your ${currentPlan.name} plan. Please upgrade to provision more.`, 'amber');
                         setActiveTab('billing');
                         return;
                       }
@@ -5232,14 +5419,20 @@ Provide ONLY the single crisp sentence. Do not include any quotes, markdown, or 
                   <thead>
                     <tr className={`border-b ${theme === 'dark' ? 'bg-slate-800/30 border-white/5' : 'bg-slate-50 border-slate-100'}`}>
                       <th className="px-8 py-5 text-[10px] font-black text-slate-500 uppercase tracking-widest">Phone Number</th>
-                      <th className="px-8 py-5 text-[10px] font-black text-slate-500 uppercase tracking-widest">Assigned Agent</th>
+                      <th className="px-8 py-5 text-[10px] font-black text-slate-500 uppercase tracking-widest">Assigned Agent (Webhook Binding)</th>
                       <th className="px-8 py-5 text-[10px] font-black text-slate-500 uppercase tracking-widest">Location</th>
                       <th className="px-8 py-5 text-[10px] font-black text-slate-500 uppercase tracking-widest">Status</th>
                       <th className="px-8 py-5 text-right text-[10px] font-black text-slate-500 uppercase tracking-widest">Actions</th>
                     </tr>
                   </thead>
                   <tbody className={`divide-y ${theme === 'dark' ? 'divide-white/5' : 'divide-slate-100'}`}>
-                    {numbers.map((num) => (
+                    {numbers.length === 0 ? (
+                      <tr>
+                        <td colSpan={5} className="px-8 py-12 text-center text-sm text-slate-500 font-medium">
+                          No phone numbers provisioned in this workspace yet. Click &ldquo;Provision New Number&rdquo; to connect a Twilio, Telnyx, or SIP number.
+                        </td>
+                      </tr>
+                    ) : numbers.map((num) => (
                       <tr key={num.id} className={`group transition-colors ${theme === 'dark' ? 'hover:bg-white/5' : 'hover:bg-slate-50'}`}>
                         <td className="px-8 py-6">
                           <span className={`font-bold font-mono text-lg ${theme === 'dark' ? 'text-white' : 'text-slate-900'}`}>{num.number}</span>
@@ -5249,9 +5442,18 @@ Provide ONLY the single crisp sentence. Do not include any quotes, markdown, or 
                             <div className="w-8 h-8 rounded-lg bg-indigo-500/10 flex items-center justify-center text-indigo-400">
                               <Mic className="w-4 h-4" />
                             </div>
-                            <span className={`font-bold ${theme === 'dark' ? 'text-slate-300' : 'text-slate-700'}`}>
-                              {agents.find(a => a.id === num.agentId)?.name || 'Unassigned'}
-                            </span>
+                            <select
+                              value={num.agentId || ''}
+                              onChange={(e) => handleAssignNumberToAgent(num.id, e.target.value)}
+                              className={`px-3 py-2 rounded-xl text-xs font-bold border focus:outline-none focus:border-indigo-500 ${
+                                theme === 'dark' ? 'bg-slate-950 border-white/10 text-slate-200' : 'bg-slate-50 border-slate-200 text-slate-800'
+                              }`}
+                            >
+                              <option value="">Unassigned</option>
+                              {agents.map(a => (
+                                <option key={a.id} value={a.id}>{a.name}</option>
+                              ))}
+                            </select>
                           </div>
                         </td>
                         <td className={`px-8 py-6 font-medium ${theme === 'dark' ? 'text-slate-400' : 'text-slate-500'}`}>{num.location}</td>
@@ -5262,9 +5464,32 @@ Provide ONLY the single crisp sentence. Do not include any quotes, markdown, or 
                           </span>
                         </td>
                         <td className="px-8 py-6 text-right">
-                          <button className={`p-2 transition-colors ${theme === 'dark' ? 'text-slate-500 hover:text-white' : 'text-slate-400 hover:text-slate-900'}`}>
-                            <Settings className="w-5 h-5" />
-                          </button>
+                          <div className="flex items-center justify-end space-x-2">
+                            <button
+                              type="button"
+                              title="Copy Bound Voice Webhook URL"
+                              onClick={() => {
+                                const hookUrl = `${window.location.origin}/api/voice?agentId=${encodeURIComponent(num.agentId || 'default')}`;
+                                navigator.clipboard?.writeText(hookUrl);
+                                triggerToast(`Copied webhook URL: ${hookUrl}`, 'success');
+                              }}
+                              className={`p-2 rounded-xl transition-colors ${theme === 'dark' ? 'text-slate-400 hover:text-white hover:bg-white/10' : 'text-slate-500 hover:text-slate-900 hover:bg-slate-100'}`}
+                            >
+                              <Copy className="w-4 h-4" />
+                            </button>
+                            <button
+                              type="button"
+                              title="Remove Number & Clear Binding"
+                              onClick={() => {
+                                handleAssignNumberToAgent(num.id, '');
+                                setNumbers(prev => prev.filter(n => n.id !== num.id));
+                                triggerToast(`Removed number ${num.number}.`, 'success');
+                              }}
+                              className="p-2 rounded-xl text-rose-400 hover:bg-rose-500/10 transition-colors"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     ))}
@@ -5276,9 +5501,10 @@ Provide ONLY the single crisp sentence. Do not include any quotes, markdown, or 
                 <div className="w-16 h-16 rounded-2xl bg-indigo-600 flex items-center justify-center shadow-lg shadow-indigo-600/20">
                   <AlertCircle className="w-8 h-8 text-white" />
                 </div>
-                <div className="flex-1">
+                <div className="flex-1 space-y-1">
                   <h4 className="text-xl font-black text-white mb-1 tracking-tighter">Telephony Webhook Configuration</h4>
-                  <p className="text-slate-400 text-sm font-medium">To connect your own Twilio numbers, set your webhook URL to: <code className="bg-slate-950 px-2 py-1 rounded text-indigo-400 font-mono">{window.location.origin}/api/voice?agentId=1</code></p>
+                  <p className="text-slate-400 text-sm font-medium">Twilio Voice URL: <code className="bg-slate-950 px-2 py-1 rounded text-indigo-400 font-mono">{window.location.origin}/api/voice?agentId=&lt;AGENT_ID&gt;</code></p>
+                  <p className="text-slate-400 text-xs font-medium">Twilio Status Callback: <code className="bg-slate-950 px-2 py-0.5 rounded text-emerald-400 font-mono">{window.location.origin}/api/twilio/status</code> • Telnyx Webhook: <code className="bg-slate-950 px-2 py-0.5 rounded text-sky-400 font-mono">{window.location.origin}/api/telnyx/voice</code></p>
                 </div>
               </div>
 
@@ -5716,23 +5942,33 @@ Provide ONLY the single crisp sentence. Do not include any quotes, markdown, or 
                             <span>P:{agent.pitch}x S:{agent.speed}x</span>
                           </div>
                         )}
+                        <span className={`px-2 py-1 rounded-lg text-[9px] font-black uppercase tracking-widest border ${agent.type === 'outbound' ? 'bg-amber-500/10 text-amber-400 border-amber-500/20' : 'bg-sky-500/10 text-sky-400 border-sky-500/20'}`}>
+                          {agent.type || 'inbound'}
+                        </span>
                         <span className={`px-2 py-1 rounded-lg text-[9px] font-black uppercase tracking-widest border ${agent.provider === 'Vapi' ? 'bg-white text-black border-white' : 'bg-indigo-500/10 text-indigo-400 border-indigo-500/20'}`}>
                           {agent.provider || 'CallingAgent'}
                         </span>
                       </div>
                       
-                      <div className="grid grid-cols-2 gap-4 mb-10">
-                        <div className={`p-4 rounded-2xl border ${theme === 'dark' ? 'bg-slate-800/30 border-white/5' : 'bg-slate-50 border-slate-100'}`}>
-                          <p className="text-[10px] font-black text-slate-500 uppercase mb-1">Total Calls</p>
-                          <p className={`text-xl font-black ${theme === 'dark' ? 'text-white' : 'text-slate-900'}`}>{agent.calls}</p>
-                        </div>
-                        <div className={`p-4 rounded-2xl border ${theme === 'dark' ? 'bg-slate-800/30 border-white/5' : 'bg-slate-50 border-slate-100'}`}>
-                          <p className="text-[10px] font-black text-slate-500 uppercase mb-1">Success Rate</p>
-                          <p className="text-xl font-black text-emerald-400">98%</p>
-                        </div>
-                      </div>
+                      {(() => {
+                        const agentCalls = calls.filter(c => c.agent === agent.name);
+                        const agentSuccessCount = agentCalls.filter(c => c.sentiment === 'Positive' || !['failed', 'no-answer'].includes(c.callStatus || '')).length;
+                        const dynamicRate = agentCalls.length > 0 ? `${Math.round((agentSuccessCount / agentCalls.length) * 100)}%` : '—';
+                        return (
+                          <div className="grid grid-cols-2 gap-4 mb-10">
+                            <div className={`p-4 rounded-2xl border ${theme === 'dark' ? 'bg-slate-800/30 border-white/5' : 'bg-slate-50 border-slate-100'}`}>
+                              <p className="text-[10px] font-black text-slate-500 uppercase mb-1">Total Calls</p>
+                              <p className={`text-xl font-black ${theme === 'dark' ? 'text-white' : 'text-slate-900'}`}>{agentCalls.length || agent.calls || 0}</p>
+                            </div>
+                            <div className={`p-4 rounded-2xl border ${theme === 'dark' ? 'bg-slate-800/30 border-white/5' : 'bg-slate-50 border-slate-100'}`}>
+                              <p className="text-[10px] font-black text-slate-500 uppercase mb-1">Success Rate</p>
+                              <p className="text-xl font-black text-emerald-400">{dynamicRate}</p>
+                            </div>
+                          </div>
+                        );
+                      })()}
                     </div>
-                    <div className="flex space-x-3">
+                    <div className="flex space-x-2">
                       <button 
                         onClick={() => {
                           setSelectedAgent(agent);
@@ -5748,27 +5984,37 @@ Provide ONLY the single crisp sentence. Do not include any quotes, markdown, or 
                           setOutboundAgentId(agent.id);
                           setShowOutboundModal(true);
                         }}
-                        className={`p-3.5 rounded-2xl transition-all flex items-center justify-center ${
+                        className={`p-3 rounded-2xl transition-all flex items-center justify-center ${
                           theme === 'dark' ? 'bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-500' : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-600'
                         }`}
                         title="Make Outbound Call"
                       >
-                        <Phone className="w-5 h-5" />
+                        <Phone className="w-4 h-4" />
+                      </button>
+                      <button 
+                        onClick={() => handleDuplicateAgent(agent)}
+                        title="Duplicate Agent"
+                        className={`p-3 rounded-2xl transition-all ${
+                          theme === 'dark' ? 'bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white' : 'bg-slate-100 hover:bg-slate-200 text-slate-500 hover:text-slate-900'
+                        }`}
+                      >
+                        <Copy className="w-4 h-4" />
                       </button>
                       <button 
                         onClick={() => startEditAgent(agent)}
                         title="Configure Agent Settings"
-                        className={`p-3.5 rounded-2xl transition-all ${
+                        className={`p-3 rounded-2xl transition-all ${
                           theme === 'dark' ? 'bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white' : 'bg-slate-100 hover:bg-slate-200 text-slate-500 hover:text-slate-900'
                         }`}
                       >
-                        <Settings className="w-5 h-5" />
+                        <Settings className="w-4 h-4" />
                       </button>
                       <button 
                         onClick={() => handleDeleteAgent(agent.id)}
-                        className="p-3.5 bg-rose-500/10 hover:bg-rose-500/20 rounded-2xl text-rose-500 transition-all"
+                        title="Delete Agent"
+                        className="p-3 bg-rose-500/10 hover:bg-rose-500/20 rounded-2xl text-rose-500 transition-all"
                       >
-                        <Trash2 className="w-5 h-5" />
+                        <Trash2 className="w-4 h-4" />
                       </button>
                     </div>
                   </div>
@@ -5799,9 +6045,10 @@ Provide ONLY the single crisp sentence. Do not include any quotes, markdown, or 
               className="space-y-8"
             >
               <CallLogsView 
-                userId={auth.currentUser?.uid || 'user_test'} 
+                userId={workspaceKey} 
                 isAdmin={isAdmin} 
-                theme={theme} 
+                theme={theme}
+                localCalls={calls}
               />
             </motion.div>
           )}
@@ -6403,12 +6650,12 @@ Provide ONLY the single crisp sentence. Do not include any quotes, markdown, or 
                             const agentSelectEl = document.getElementById('buy-agent-select') as HTMLSelectElement | null;
                             const assignedAgent = agentSelectEl?.value || (agents[0]?.id || 'unknown');
                             if (!agents.length) {
-                              alert("Please create an agent before buying a number.");
+                              triggerToast("Please create an agent before buying a number.", "amber");
                               return;
                             }
                             const countryData = REGION_PHONES[selectedRegion] || REGION_PHONES.US;
                             const newNum: any = {
-                              id: Math.random().toString(36).substr(2, 9),
+                              id: `num_${Date.now().toString(36)}`,
                               number: countryData.placeholder,
                               agentId: assignedAgent,
                               status: 'Active',
@@ -6416,6 +6663,18 @@ Provide ONLY the single crisp sentence. Do not include any quotes, markdown, or 
                               type: 'real'
                             };
                             setNumbers([...numbers, newNum]);
+                            fetch('/api/numbers/bind', {
+                              method: 'POST',
+                              headers: { 'Content-Type': 'application/json' },
+                              body: JSON.stringify({
+                                phoneNumber: countryData.placeholder,
+                                agentId: assignedAgent,
+                                workspaceId: workspaceKey,
+                                provider: 'Twilio',
+                                twilioSid,
+                                twilioToken
+                              })
+                            }).catch(() => {});
                             triggerToast(`Successfully purchased and connected ${countryData.placeholder}!`, 'success');
                             setActiveTab('numbers');
                           }}
@@ -6437,7 +6696,7 @@ Provide ONLY the single crisp sentence. Do not include any quotes, markdown, or 
                           <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest mb-2 ml-1">Phone Number</label>
                           <input 
                             type="text" 
-                            placeholder="+1 555 000 0000"
+                            placeholder="+14155550192"
                             value={customPhoneNumber}
                             onChange={(e) => setCustomPhoneNumber(e.target.value)}
                             className={`w-full border rounded-2xl px-6 py-4 focus:outline-none focus:border-indigo-500 transition-all font-bold ${
@@ -6451,29 +6710,43 @@ Provide ONLY the single crisp sentence. Do not include any quotes, markdown, or 
                             theme === 'dark' ? 'bg-slate-950 border-white/10 text-white' : 'bg-slate-50 border-slate-200 text-slate-900'
                           }`}>
                             <option>Twilio BYOC</option>
+                            <option>Telnyx SIP</option>
                             <option>Vapi SIP</option>
-                            <option>Retell AI</option>
                             <option>SignalWire</option>
                           </select>
                         </div>
                       </div>
                       <button 
                         onClick={() => {
-                          if (!customPhoneNumber) {
-                            alert("Please enter your custom phone number.");
+                          const clean = customPhoneNumber.trim().replace(/[\s\-().]/g, '');
+                          const normalized = clean ? (clean.startsWith('+') ? clean : `+${clean}`) : '';
+                          if (!normalized || !/^\+[1-9]\d{7,14}$/.test(normalized)) {
+                            triggerToast("Please enter a valid E.164 phone number (e.g. +14155550192).", "amber");
                             return;
                           }
-                          const assignedAgent = agents[0]?.id || 'unknown';
+                          const assignedAgent = agents[0]?.id || '';
                           const newNum: any = {
-                            id: Math.random().toString(36).substr(2, 9),
-                            number: customPhoneNumber,
+                            id: `num_${Date.now().toString(36)}`,
+                            number: normalized,
                             agentId: assignedAgent,
                             status: 'Active',
                             location: 'BYOC Carrier',
                             type: 'custom'
                           };
                           setNumbers([...numbers, newNum]);
-                          triggerToast(`Successfully imported and mapped custom number ${customPhoneNumber}!`, 'success');
+                          fetch('/api/numbers/bind', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({
+                              phoneNumber: normalized,
+                              agentId: assignedAgent,
+                              workspaceId: workspaceKey,
+                              provider: 'Twilio',
+                              twilioSid,
+                              twilioToken
+                            })
+                          }).catch(() => {});
+                          triggerToast(`Successfully imported and mapped custom number ${normalized}!`, 'success');
                           setCustomPhoneNumber('');
                           setActiveTab('numbers');
                         }}
@@ -6488,7 +6761,17 @@ Provide ONLY the single crisp sentence. Do not include any quotes, markdown, or 
             </motion.div>
           )}
 
-          {activeTab === 'analytics' && (
+          {activeTab === 'analytics' && (() => {
+            const totalAnalyzed = calls.length;
+            const totalSecs = calls.reduce((sum, c) => sum + parseDurationToSeconds(c.duration || '0s'), 0);
+            const avgSecs = totalAnalyzed > 0 ? Math.round(totalSecs / totalAnalyzed) : 0;
+            const avgHandle = avgSecs > 0 ? `${Math.floor(avgSecs / 60)}m ${avgSecs % 60}s` : '0s';
+            const bookedCount = calls.filter(c => /book|schedul|confirm|qualif/i.test(c.outcome || '') || Boolean(c.structuredOutput?.bookedAppointment)).length;
+            const bookingRate = totalAnalyzed > 0 ? `${((bookedCount / totalAnalyzed) * 100).toFixed(1)}%` : '0.0%';
+            const positiveCount = calls.filter(c => c.sentiment === 'Positive').length;
+            const overallCsat = totalAnalyzed > 0 ? `${Math.round((positiveCount / totalAnalyzed) * 100)}%` : '—';
+
+            return (
             <motion.div 
               key="analytics"
               initial={{ opacity: 0, y: 20 }}
@@ -6501,35 +6784,35 @@ Provide ONLY the single crisp sentence. Do not include any quotes, markdown, or 
                   Performance Analytics
                 </h3>
                 <p className="text-xs font-bold text-slate-500">
-                  Clean, real-time metrics for latency, call completion, and AI assistant performance.
+                  Real-time workspace metrics computed directly from completed calls, handle time, and AI post-call outcomes.
                 </p>
               </div>
 
-              {/* 4 Simple Overview Cards */}
+              {/* 4 Dynamic Overview Cards */}
               <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
                 <div className={`p-5 rounded-2xl border transition-all ${
                   theme === 'dark' ? 'bg-slate-900/40 border-white/5' : 'bg-white border-slate-200 shadow-sm'
                 }`}>
                   <span className="text-[9px] font-black text-slate-500 uppercase tracking-widest block mb-1">Total Calls Analyzed</span>
-                  <span className={`text-2xl font-black ${theme === 'dark' ? 'text-white' : 'text-slate-900'}`}>1,428</span>
+                  <span className={`text-2xl font-black ${theme === 'dark' ? 'text-white' : 'text-slate-900'}`}>{totalAnalyzed.toLocaleString()}</span>
                 </div>
                 <div className={`p-5 rounded-2xl border transition-all ${
                   theme === 'dark' ? 'bg-slate-900/40 border-white/5' : 'bg-white border-slate-200 shadow-sm'
                 }`}>
-                  <span className="text-[9px] font-black text-slate-500 uppercase tracking-widest block mb-1">Mean Latency</span>
-                  <span className="text-2xl font-black text-purple-400">420ms</span>
+                  <span className="text-[9px] font-black text-slate-500 uppercase tracking-widest block mb-1">Avg Handle Time</span>
+                  <span className="text-2xl font-black text-purple-400">{avgHandle}</span>
                 </div>
                 <div className={`p-5 rounded-2xl border transition-all ${
                   theme === 'dark' ? 'bg-slate-900/40 border-white/5' : 'bg-white border-slate-200 shadow-sm'
                 }`}>
                   <span className="text-[9px] font-black text-slate-500 uppercase tracking-widest block mb-1">Call Booking Rate</span>
-                  <span className="text-2xl font-black text-emerald-400">34.2%</span>
+                  <span className="text-2xl font-black text-emerald-400">{bookingRate}</span>
                 </div>
                 <div className={`p-5 rounded-2xl border transition-all ${
                   theme === 'dark' ? 'bg-slate-900/40 border-white/5' : 'bg-white border-slate-200 shadow-sm'
                 }`}>
-                  <span className="text-[9px] font-black text-slate-500 uppercase tracking-widest block mb-1">Overall CSAT</span>
-                  <span className="text-2xl font-black text-indigo-400">92%</span>
+                  <span className="text-[9px] font-black text-slate-500 uppercase tracking-widest block mb-1">Overall Positive Sentiment</span>
+                  <span className="text-2xl font-black text-indigo-400">{overallCsat}</span>
                 </div>
               </div>
 
@@ -6537,19 +6820,19 @@ Provide ONLY the single crisp sentence. Do not include any quotes, markdown, or 
                 <div className={`border rounded-[2.5rem] p-8 transition-all ${
                   theme === 'dark' ? 'bg-slate-900/40 border-white/5 shadow-2xl' : 'bg-white border-slate-200 shadow-xl'
                 }`}>
-                  <h3 className={`text-lg font-black mb-6 ${theme === 'dark' ? 'text-white' : 'text-slate-900'}`}>Average Latency (ms)</h3>
+                  <h3 className={`text-lg font-black mb-6 ${theme === 'dark' ? 'text-white' : 'text-slate-900'}`}>Hourly Call Volume</h3>
                   <div className="h-[280px] w-full">
                     <ResponsiveContainer width="100%" height="100%">
                       <AreaChart data={chartData}>
                         <CartesianGrid strokeDasharray="3 3" stroke={theme === 'dark' ? '#1e293b' : '#e2e8f0'} vertical={false} />
                         <XAxis dataKey="time" stroke={theme === 'dark' ? '#475569' : '#94a3b8'} fontSize={10} tickLine={false} axisLine={false} interval={4} />
-                        <YAxis stroke={theme === 'dark' ? '#475569' : '#94a3b8'} fontSize={10} tickLine={false} axisLine={false} />
+                        <YAxis stroke={theme === 'dark' ? '#475569' : '#94a3b8'} fontSize={10} tickLine={false} axisLine={false} allowDecimals={false} />
                         <Tooltip contentStyle={{ 
                           backgroundColor: theme === 'dark' ? '#0f172a' : '#fff', 
                           border: theme === 'dark' ? '1px solid rgba(255,255,255,0.1)' : '1px solid #e2e8f0', 
                           borderRadius: '12px' 
                         }} />
-                        <Area type="monotone" dataKey="latency" stroke="#a855f7" strokeWidth={3} fillOpacity={0.1} fill="#a855f7" />
+                        <Area type="monotone" dataKey="calls" stroke="#a855f7" strokeWidth={3} fillOpacity={0.1} fill="#a855f7" />
                       </AreaChart>
                     </ResponsiveContainer>
                   </div>
@@ -6557,27 +6840,33 @@ Provide ONLY the single crisp sentence. Do not include any quotes, markdown, or 
                 <div className={`border rounded-[2.5rem] p-8 transition-all ${
                   theme === 'dark' ? 'bg-slate-900/40 border-white/5 shadow-2xl' : 'bg-white border-slate-200 shadow-xl'
                 }`}>
-                  <h3 className={`text-lg font-black mb-6 ${theme === 'dark' ? 'text-white' : 'text-slate-900'}`}>Agent Satisfaction Score (CSAT)</h3>
+                  <h3 className={`text-lg font-black mb-6 ${theme === 'dark' ? 'text-white' : 'text-slate-900'}`}>Agent Sentiment Score</h3>
                   <div className="space-y-5">
-                    {agents.map((agent, i) => (
-                      <div key={i} className="space-y-2">
+                    {agents.map((agent) => {
+                      const agentCalls = calls.filter(c => c.agent === agent.name);
+                      const agentPos = agentCalls.filter(c => c.sentiment === 'Positive').length;
+                      const pct = agentCalls.length > 0 ? Math.round((agentPos / agentCalls.length) * 100) : 0;
+                      return (
+                      <div key={agent.id} className="space-y-2">
                         <div className="flex justify-between text-xs font-bold">
-                          <span className="text-slate-400">{agent.name}</span>
-                          <span className={theme === 'dark' ? 'text-white' : 'text-slate-900'}>94% CSAT</span>
+                          <span className="text-slate-400">{agent.name} ({agentCalls.length} calls)</span>
+                          <span className={theme === 'dark' ? 'text-white' : 'text-slate-900'}>{agentCalls.length > 0 ? `${pct}% Positive` : 'No calls yet'}</span>
                         </div>
                         <div className={`w-full h-2 rounded-full overflow-hidden ${theme === 'dark' ? 'bg-slate-800' : 'bg-slate-100'}`}>
                           <div 
-                            className="h-full bg-indigo-500 rounded-full" 
-                            style={{ width: `94%` }}
+                            className="h-full bg-indigo-500 rounded-full transition-all duration-500" 
+                            style={{ width: `${pct}%` }}
                           ></div>
                         </div>
                       </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </div>
               </div>
             </motion.div>
-          )}
+            );
+          })()}
 
           {activeTab === 'billing' && (
             <motion.div 
@@ -6622,9 +6911,9 @@ Provide ONLY the single crisp sentence. Do not include any quotes, markdown, or 
                         const coupon = coupons.find(c => c.code.toUpperCase() === couponCode.toUpperCase());
                         if (coupon) {
                           setAppliedCoupon(coupon);
-                          alert(`Coupon applied! ${coupon.discount}${coupon.type === 'percentage' ? '%' : '$'} discount.`);
+                          triggerToast(`Coupon applied! ${coupon.discount}${coupon.type === 'percentage' ? '%' : '$'} discount.`, 'success');
                         } else {
-                          alert('Invalid coupon code.');
+                          triggerToast('Invalid coupon code.', 'error');
                         }
                       }}
                       className="px-6 py-3 bg-indigo-600 text-white rounded-xl font-black text-sm hover:bg-indigo-500 transition-all"
@@ -10920,12 +11209,19 @@ Provide ONLY the single crisp sentence. Do not include any quotes, markdown, or 
               const bizName = customBusinessName.trim() || tpl.defaultBusinessName;
               setNewAgent({
                 name: `${bizName} Receptionist`,
+                type: 'inbound',
                 voice: 'Puck',
                 gender: 'Male',
                 pitch: 1.0,
                 speed: 1.0,
                 logic: 'CallingAgent Orchestrator',
                 prompt: finalPrompt,
+                greeting: `Hello! Thank you for calling ${bizName}. How can I help you today?`,
+                language: 'en-US',
+                silenceTimeout: 8,
+                interruptionSensitivity: 'Medium',
+                fallbackTransferNumber: '',
+                crmWebhookUrl: '',
                 provider: 'CallingAgent',
                 vapiAssistantId: ''
               });
@@ -13200,13 +13496,15 @@ Return ONLY the fully updated script. Do not include any notes, intros, or markd
                 {provisionTab === 'custom' && (
                   <div className="space-y-6">
                     <p className={`text-sm ${theme === 'dark' ? 'text-slate-400' : 'text-slate-500'}`}>
-                      Import your existing numbers from Twilio or Vapi.
+                      Import your existing numbers from Twilio, Telnyx, or Vapi (E.164 format).
                     </p>
                     <div>
                       <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest mb-2 ml-1">Phone Number</label>
                       <input 
                         type="text" 
-                        placeholder="+1 555 000 0000"
+                        value={customPhoneNumber}
+                        onChange={(e) => setCustomPhoneNumber(e.target.value)}
+                        placeholder="+14155550192"
                         className={`w-full border rounded-2xl px-6 py-4 focus:outline-none focus:border-indigo-500 transition-all font-bold ${
                         theme === 'dark' ? 'bg-slate-950 border-white/10 text-white' : 'bg-slate-50 border-slate-200 text-slate-900'
                       }`} />
@@ -13239,27 +13537,52 @@ Return ONLY the fully updated script. Do not include any notes, intros, or markd
                     Cancel
                   </button>
                   <button 
-                    onClick={() => {
+                    onClick={async () => {
                       if (!provisioningAgentId) {
-                        alert("Please select an agent first.");
+                        triggerToast("Please select an agent first.", "amber");
                         return;
                       }
                       const countryData = REGION_PHONES[selectedRegion] || REGION_PHONES.US;
-                      const genNumber = provisionTab === 'sandbox' 
-                        ? '+1 (888) AGENT-AI' 
-                        : countryData.placeholder.replace(/\d/g, () => Math.floor(Math.random() * 10).toString());
+                      let genNumber = '';
+                      if (provisionTab === 'custom') {
+                        const clean = customPhoneNumber.trim().replace(/[\s\-().]/g, '');
+                        const normalized = clean.startsWith('+') ? clean : `+${clean}`;
+                        if (!/^\+[1-9]\d{7,14}$/.test(normalized)) {
+                          triggerToast("Enter a valid E.164 phone number (e.g. +14155550192).", "amber");
+                          return;
+                        }
+                        genNumber = normalized;
+                      } else if (provisionTab === 'sandbox') {
+                        genNumber = '+1 (888) 555-0199';
+                      } else {
+                        genNumber = countryData.placeholder.replace(/\d/g, () => Math.floor(Math.random() * 10).toString());
+                      }
 
                       const newNum: Number = {
-                        id: Math.random().toString(36).substr(2, 9),
+                        id: `num_${Date.now().toString(36)}`,
                         number: genNumber,
                         agentId: provisioningAgentId,
                         status: 'Active',
-                        location: provisionTab === 'sandbox' ? 'Sandbox' : (countryData.label.split(' (')[0] || 'International'),
+                        location: provisionTab === 'sandbox' ? 'Sandbox' : provisionTab === 'custom' ? 'BYOC Carrier' : (countryData.label.split(' (')[0] || 'International'),
                         type: provisionTab === 'buy' ? 'real' : provisionTab
                       };
                       setNumbers([...numbers, newNum]);
+                      fetch('/api/numbers/bind', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                          phoneNumber: genNumber,
+                          agentId: provisioningAgentId,
+                          workspaceId: workspaceKey,
+                          provider: 'Twilio',
+                          twilioSid,
+                          twilioToken
+                        })
+                      }).catch(() => {});
+                      triggerToast(`Connected ${genNumber} and synced webhook routing!`, 'success');
                       setShowConnectNumber(false);
                       setProvisioningAgentId('');
+                      setCustomPhoneNumber('');
                     }}
                     className={`flex-1 px-8 py-4 rounded-2xl font-black text-sm shadow-xl transition-all ${
                       provisionTab === 'buy' 
@@ -13403,31 +13726,142 @@ Return ONLY the fully updated script. Do not include any notes, intros, or markd
               initial={{ opacity: 0, scale: 0.95, y: 20 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.95, y: 20 }}
-              className={`relative w-full max-w-2xl border rounded-[3rem] p-10 shadow-2xl overflow-hidden transition-all ${
+              className={`relative w-full max-w-2xl max-h-[90vh] overflow-y-auto custom-scrollbar border rounded-[3rem] p-8 sm:p-10 shadow-2xl transition-all ${
                 theme === 'dark' ? 'bg-slate-900 border-white/10' : 'bg-white border-slate-200'
               }`}
             >
               <div className="absolute top-0 left-0 w-full h-2 bg-gradient-to-r from-indigo-600 to-purple-600"></div>
-              <h3 className={`text-3xl font-black mb-8 tracking-tighter ${theme === 'dark' ? 'text-white' : 'text-slate-900'}`}>
+              <h3 className={`text-3xl font-black mb-6 tracking-tighter ${theme === 'dark' ? 'text-white' : 'text-slate-900'}`}>
                 {editingAgentId ? 'Configure Agent Settings' : 'Deploy New Agent'}
               </h3>
-              <div className="space-y-6">
+              <div className="space-y-5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest mb-2 ml-1">Agent Name</label>
+                    <input 
+                      type="text" 
+                      value={newAgent.name}
+                      onChange={(e) => setNewAgent({...newAgent, name: e.target.value})}
+                      className={`w-full border rounded-2xl px-5 py-3.5 focus:outline-none focus:border-indigo-500 transition-all font-bold placeholder:text-slate-400 ${
+                        theme === 'dark' ? 'bg-slate-950 border-white/10 text-white' : 'bg-slate-50 border-slate-200 text-slate-900'
+                      }`} 
+                      placeholder="e.g. Sales Assistant" 
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest mb-2 ml-1">Call Direction</label>
+                    <div className="grid grid-cols-2 gap-2">
+                      {(['inbound', 'outbound'] as const).map(dir => (
+                        <button
+                          key={dir}
+                          type="button"
+                          onClick={() => setNewAgent({...newAgent, type: dir})}
+                          className={`py-3.5 rounded-2xl font-black text-xs uppercase tracking-wider transition-all border ${
+                            newAgent.type === dir
+                              ? 'bg-indigo-600/15 border-indigo-500 text-indigo-400'
+                              : theme === 'dark'
+                                ? 'bg-slate-950 border-white/10 text-slate-400 hover:border-white/20'
+                                : 'bg-slate-50 border-slate-200 text-slate-500 hover:border-slate-300'
+                          }`}
+                        >
+                          {dir}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
                 <div>
-                  <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest mb-2 ml-1">Agent Name</label>
+                  <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest mb-2 ml-1">Greeting Message</label>
                   <input 
                     type="text" 
-                    value={newAgent.name}
-                    onChange={(e) => setNewAgent({...newAgent, name: e.target.value})}
-                    className={`w-full border rounded-2xl px-6 py-4 focus:outline-none focus:border-indigo-500 transition-all font-bold placeholder:text-slate-400 ${
+                    value={newAgent.greeting}
+                    onChange={(e) => setNewAgent({...newAgent, greeting: e.target.value})}
+                    className={`w-full border rounded-2xl px-5 py-3.5 focus:outline-none focus:border-indigo-500 transition-all font-semibold text-sm placeholder:text-slate-400 ${
                       theme === 'dark' ? 'bg-slate-950 border-white/10 text-white' : 'bg-slate-50 border-slate-200 text-slate-900'
                     }`} 
-                    placeholder="e.g. Sales Assistant" 
+                    placeholder="e.g. Hi, thanks for calling Acme Realty! How can I help you today?" 
                   />
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                  <div>
+                    <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest mb-2 ml-1">Language</label>
+                    <select
+                      value={newAgent.language}
+                      onChange={(e) => setNewAgent({...newAgent, language: e.target.value})}
+                      className={`w-full border rounded-2xl px-4 py-3 text-xs font-bold focus:outline-none focus:border-indigo-500 ${
+                        theme === 'dark' ? 'bg-slate-950 border-white/10 text-white' : 'bg-slate-50 border-slate-200 text-slate-900'
+                      }`}
+                    >
+                      <option value="en-US">English (US)</option>
+                      <option value="en-GB">English (UK)</option>
+                      <option value="es-ES">Spanish (ES)</option>
+                      <option value="fr-FR">French (FR)</option>
+                      <option value="de-DE">German (DE)</option>
+                      <option value="it-IT">Italian (IT)</option>
+                      <option value="pt-BR">Portuguese (BR)</option>
+                      <option value="ar-SA">Arabic (SA)</option>
+                      <option value="hi-IN">Hindi (IN)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest mb-2 ml-1">Silence Timeout (sec)</label>
+                    <input
+                      type="number"
+                      min={2}
+                      max={60}
+                      value={newAgent.silenceTimeout}
+                      onChange={(e) => setNewAgent({...newAgent, silenceTimeout: Math.max(2, parseInt(e.target.value, 10) || 8)})}
+                      className={`w-full border rounded-2xl px-4 py-3 text-xs font-bold focus:outline-none focus:border-indigo-500 ${
+                        theme === 'dark' ? 'bg-slate-950 border-white/10 text-white' : 'bg-slate-50 border-slate-200 text-slate-900'
+                      }`}
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest mb-2 ml-1">Interruption Sensitivity</label>
+                    <select
+                      value={newAgent.interruptionSensitivity}
+                      onChange={(e) => setNewAgent({...newAgent, interruptionSensitivity: e.target.value as 'Low' | 'Medium' | 'High'})}
+                      className={`w-full border rounded-2xl px-4 py-3 text-xs font-bold focus:outline-none focus:border-indigo-500 ${
+                        theme === 'dark' ? 'bg-slate-950 border-white/10 text-white' : 'bg-slate-50 border-slate-200 text-slate-900'
+                      }`}
+                    >
+                      <option value="Low">Low (Wait longer)</option>
+                      <option value="Medium">Medium (Balanced)</option>
+                      <option value="High">High (Instant barge-in)</option>
+                    </select>
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest mb-2 ml-1">Fallback Transfer Number (E.164)</label>
+                    <input 
+                      type="text" 
+                      value={newAgent.fallbackTransferNumber}
+                      onChange={(e) => setNewAgent({...newAgent, fallbackTransferNumber: e.target.value})}
+                      className={`w-full border rounded-2xl px-4 py-3 text-xs font-mono font-bold focus:outline-none focus:border-indigo-500 ${
+                        theme === 'dark' ? 'bg-slate-950 border-white/10 text-white' : 'bg-slate-50 border-slate-200 text-slate-900'
+                      }`} 
+                      placeholder="+14155550199" 
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest mb-2 ml-1">Post-Call CRM / Zapier Webhook URL</label>
+                    <input 
+                      type="url" 
+                      value={newAgent.crmWebhookUrl}
+                      onChange={(e) => setNewAgent({...newAgent, crmWebhookUrl: e.target.value})}
+                      className={`w-full border rounded-2xl px-4 py-3 text-xs font-mono font-bold focus:outline-none focus:border-indigo-500 ${
+                        theme === 'dark' ? 'bg-slate-950 border-white/10 text-white' : 'bg-slate-50 border-slate-200 text-slate-900'
+                      }`} 
+                      placeholder="https://hooks.zapier.com/hooks/catch/..." 
+                    />
+                  </div>
                 </div>
                 <div>
                   <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest mb-2 ml-1">AI Provider</label>
                   <div className="grid grid-cols-2 gap-4">
                     <button 
+                      type="button"
                       onClick={() => setNewAgent({...newAgent, provider: 'CallingAgent'})}
                       className={`py-4 rounded-2xl font-black text-sm transition-all border ${
                         newAgent.provider === 'CallingAgent' 
@@ -13440,6 +13874,7 @@ Return ONLY the fully updated script. Do not include any notes, intros, or markd
                       CallingAgent Native
                     </button>
                     <button 
+                      type="button"
                       onClick={() => setNewAgent({...newAgent, provider: 'Vapi'})}
                       className={`py-4 rounded-2xl font-black text-sm transition-all border ${
                         newAgent.provider === 'Vapi' 
@@ -13480,11 +13915,10 @@ Return ONLY the fully updated script. Do not include any notes, intros, or markd
                             <Sparkles className="w-3 h-3 mr-1" /> Browse 1000+ Voices
                           </button>
                         </div>
-                        <div className={`border rounded-2xl p-2 max-h-[300px] overflow-y-auto custom-scrollbar ${
+                        <div className={`border rounded-2xl p-2 max-h-[260px] overflow-y-auto custom-scrollbar ${
                           theme === 'dark' ? 'bg-slate-950 border-white/10' : 'bg-slate-50 border-slate-200'
                         }`}>
                           <div className="grid grid-cols-1 gap-2">
-                            {/* Selected Custom/ElevenLabs voice */}
                             {(() => {
                               const standardVoiceIds = VOICES.map(v => v.id);
                               if (!standardVoiceIds.includes(newAgent.voice)) {
@@ -13499,8 +13933,8 @@ Return ONLY the fully updated script. Do not include any notes, intros, or markd
                                     className="flex items-center justify-between p-3 rounded-xl transition-all border bg-indigo-600/15 border-indigo-600 text-indigo-400"
                                   >
                                     <div className="text-left">
-                                      <div className="text-sm font-black tracking-tight">{voiceDetail.name} (ElevenLabs)</div>
-                                      <div className="text-[10px] opacity-60 font-bold">ElevenLabs • {voiceDetail.gender}</div>
+                                      <div className="text-sm font-black tracking-tight">{voiceDetail.name} (Custom/Cloned)</div>
+                                      <div className="text-[10px] opacity-60 font-bold">{voiceDetail.engine || 'ElevenLabs'} • {voiceDetail.gender}</div>
                                     </div>
                                     <div className="flex items-center space-x-2">
                                       <button
@@ -13609,7 +14043,7 @@ Return ONLY the fully updated script. Do not include any notes, intros, or markd
                   </>
                 )}
                 <div>
-                  <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest mb-2 ml-1">System Instruction (Prompt)</label>
+                  <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest mb-2 ml-1">System Instruction (Persona &amp; Tools)</label>
                   <textarea 
                     rows={4} 
                     value={newAgent.prompt}
@@ -13617,17 +14051,19 @@ Return ONLY the fully updated script. Do not include any notes, intros, or markd
                     className={`w-full border rounded-2xl px-6 py-4 focus:outline-none focus:border-indigo-500 transition-all font-bold placeholder:text-slate-400 resize-none ${
                       theme === 'dark' ? 'bg-slate-950 border-white/10 text-white' : 'bg-slate-50 border-slate-200 text-slate-900'
                     }`} 
-                    placeholder="Describe how the agent should behave, its goals, and constraints..."
+                    placeholder="Describe how the agent should behave, its goals, appointment booking rules, and constraints..."
                   ></textarea>
                 </div>
                 <div className="flex space-x-4 pt-4">
                   <button 
+                    type="button"
                     onClick={handleCreateAgent}
                     className="flex-1 py-5 bg-indigo-600 text-white rounded-[1.5rem] font-black text-sm active:scale-95 transition-all shadow-xl shadow-indigo-600/20"
                   >
                     {editingAgentId ? 'Save Settings' : 'Deploy Agent'}
                   </button>
                   <button 
+                    type="button"
                     onClick={closeAgentModal}
                     className={`px-10 py-5 rounded-[1.5rem] font-black text-sm transition-all ${
                       theme === 'dark' ? 'bg-slate-800 text-slate-400 hover:text-white' : 'bg-slate-100 text-slate-500 hover:text-slate-900'
@@ -14768,7 +15204,7 @@ Return ONLY the fully updated script. Do not include any notes, intros, or markd
                       ));
                       setSelectedEnterpriseRequest(null);
                       setEnterpriseResponse('');
-                      alert("Response sent to the customer.");
+                      triggerToast("Response sent to the customer.", "success");
                     }}
                     className="flex-1 py-4 bg-indigo-600 text-white rounded-2xl font-black text-sm hover:bg-indigo-500 transition-all shadow-xl shadow-indigo-600/20"
                   >

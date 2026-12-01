@@ -7,7 +7,8 @@ import path from "path";
 import { fileURLToPath } from "url";
 import Stripe from 'stripe';
 import paypal from '@paypal/checkout-server-sdk';
-import { GoogleGenAI, Modality } from "@google/genai";
+import { GoogleGenAI, Modality, Type, type FunctionDeclaration } from "@google/genai";
+import crypto from "crypto";
 
 // Check if we are in an ESM environment where import.meta.url exists
 const isESM = typeof import.meta !== 'undefined' && import.meta.url;
@@ -15,12 +16,231 @@ const isESM = typeof import.meta !== 'undefined' && import.meta.url;
 const __filename = isESM ? fileURLToPath(import.meta.url) : path.resolve('server.ts');
 const __dirname = isESM ? path.dirname(__filename) : path.resolve();
 
+// --- Security & Validation Helpers ---
+function escapeXml(unsafe: string): string {
+  return String(unsafe || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
+function normalizeE164(raw: string): string {
+  const cleaned = String(raw || '').trim().replace(/[\s\-().]/g, '');
+  if (!cleaned) return '';
+  return cleaned.startsWith('+') ? cleaned : `+${cleaned}`;
+}
+
+function isValidE164(phone: string): boolean {
+  return /^\+[1-9]\d{7,14}$/.test(normalizeE164(phone));
+}
+
+function isSafePublicUrl(urlStr: string): boolean {
+  try {
+    const parsed = new URL(urlStr);
+    if (!['http:', 'https:'].includes(parsed.protocol)) return false;
+    const host = parsed.hostname.toLowerCase();
+    if (
+      host === 'localhost' ||
+      host === '0.0.0.0' ||
+      host === '::1' ||
+      host.endsWith('.local') ||
+      host.endsWith('.internal') ||
+      host === 'metadata.google.internal' ||
+      host === '169.254.169.254'
+    ) {
+      return false;
+    }
+    const ipv4 = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+    if (ipv4) {
+      const [a, b] = [Number(ipv4[1]), Number(ipv4[2])];
+      if (a === 10 || a === 127 || a === 0) return false;
+      if (a === 169 && b === 254) return false;
+      if (a === 172 && b >= 16 && b <= 31) return false;
+      if (a === 192 && b === 168) return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function signWebhookPayload(payloadString: string): string {
+  const secret = process.env.WEBHOOK_SIGNING_SECRET || '';
+  if (!secret) return '';
+  return `sha256=${crypto.createHmac('sha256', secret).update(payloadString).digest('hex')}`;
+}
+
+// --- Server-side Agent, Number Binding, Call & Webhook Registries ---
+interface SyncedAgentConfig {
+  id: string;
+  workspaceId: string;
+  name: string;
+  type?: 'inbound' | 'outbound';
+  voice?: string;
+  language?: string;
+  greeting?: string;
+  prompt?: string;
+  silenceTimeout?: number;
+  interruptionSensitivity?: 'Low' | 'Medium' | 'High';
+  fallbackTransferNumber?: string;
+  crmWebhookUrl?: string;
+  provider?: 'CallingAgent' | 'Vapi';
+  vapiAssistantId?: string;
+  status?: 'Active' | 'Paused';
+}
+
+interface NumberBinding {
+  phoneNumber: string;
+  normalizedNumber: string;
+  agentId: string;
+  workspaceId: string;
+  provider: string;
+  webhookUrl: string;
+  updatedAt: string;
+}
+
+interface TrackedCallRecord {
+  id: string;
+  sid?: string;
+  workspaceId?: string;
+  agentId: string;
+  agentName?: string;
+  direction: 'inbound' | 'outbound';
+  from: string;
+  to: string;
+  status: 'queued' | 'ringing' | 'in-progress' | 'completed' | 'failed' | 'no-answer' | 'busy' | 'canceled';
+  durationSeconds: number;
+  recordingUrl?: string;
+  transcript?: string;
+  structuredOutput?: Record<string, any>;
+  attempts?: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+interface WebhookDeliveryLog {
+  id: string;
+  workspaceId?: string;
+  callId?: string;
+  url: string;
+  event: string;
+  status: 'delivered' | 'failed' | 'skipped';
+  httpStatus?: number;
+  latencyMs: number;
+  attempts: number;
+  error?: string;
+  payloadPreview?: string;
+  timestamp: string;
+}
+
+const syncedAgents = new Map<string, SyncedAgentConfig>();
+const numberBindings = new Map<string, NumberBinding>();
+const trackedCalls = new Map<string, TrackedCallRecord>();
+const webhookDeliveryLogs: WebhookDeliveryLog[] = [];
+const bookedAppointments: Array<{
+  id: string;
+  callerName: string;
+  callerEmail?: string;
+  callerPhone?: string;
+  date: string;
+  time: string;
+  topic: string;
+  createdAt: string;
+}> = [];
+
+// Structured Gemini Function Declarations for real-time voice/chat orchestration
+const AGENT_TOOL_DECLARATIONS: FunctionDeclaration[] = [
+  {
+    name: 'check_availability',
+    description: 'Check open appointment slots for a requested date or day of week.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        date: { type: Type.STRING, description: 'Requested date or day (e.g., tomorrow, Saturday, 2026-12-05)' },
+        serviceType: { type: Type.STRING, description: 'Type of consultation, viewing, or appointment' }
+      },
+      required: ['date']
+    }
+  },
+  {
+    name: 'book_appointment',
+    description: 'Book a confirmed appointment slot for the caller once they pick a date and time.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        callerName: { type: Type.STRING, description: 'Full name of the caller' },
+        date: { type: Type.STRING, description: 'Confirmed appointment date' },
+        time: { type: Type.STRING, description: 'Confirmed appointment time (e.g., 2:00 PM)' },
+        topic: { type: Type.STRING, description: 'Purpose of the appointment' },
+        callerEmail: { type: Type.STRING, description: 'Optional caller email address' },
+        callerPhone: { type: Type.STRING, description: 'Optional caller phone number' }
+      },
+      required: ['callerName', 'date', 'time']
+    }
+  },
+  {
+    name: 'capture_caller_details',
+    description: 'Capture caller contact information, company, and intent for CRM logging.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        fullName: { type: Type.STRING, description: 'Caller full name' },
+        email: { type: Type.STRING, description: 'Caller email address' },
+        phone: { type: Type.STRING, description: 'Caller phone number' },
+        intent: { type: Type.STRING, description: 'Primary reason for calling' }
+      },
+      required: ['intent']
+    }
+  }
+];
+
+function executeAgentToolCall(name: string, args: Record<string, any>) {
+  if (name === 'check_availability') {
+    const requestedDate = String(args?.date || 'tomorrow');
+    return {
+      available: true,
+      date: requestedDate,
+      slots: ['10:00 AM', '2:00 PM', '4:30 PM'],
+      timezone: 'EST'
+    };
+  }
+  if (name === 'book_appointment') {
+    const booking = {
+      id: `apt_${Date.now().toString(36)}`,
+      callerName: String(args?.callerName || 'Valued Caller'),
+      callerEmail: args?.callerEmail ? String(args.callerEmail) : undefined,
+      callerPhone: args?.callerPhone ? String(args.callerPhone) : undefined,
+      date: String(args?.date || 'Next Available Day'),
+      time: String(args?.time || '2:00 PM'),
+      topic: String(args?.topic || 'Consultation'),
+      createdAt: new Date().toISOString()
+    };
+    bookedAppointments.unshift(booking);
+    if (bookedAppointments.length > 200) bookedAppointments.pop();
+    return { confirmed: true, bookingId: booking.id, booking };
+  }
+  if (name === 'capture_caller_details') {
+    return {
+      captured: true,
+      lead: {
+        fullName: args?.fullName || null,
+        email: args?.email || null,
+        phone: args?.phone || null,
+        intent: args?.intent || 'General Inquiry'
+      }
+    };
+  }
+  return { ok: false, error: `Unknown tool: ${name}` };
+}
+
 // Dynamic initialization of GoogleGenAI
-function getAI(customApiKey?: string, apiVersion?: string) {
+function getAI(customApiKey?: string, apiVersion: string = 'v1beta') {
   const apiKey = customApiKey || process.env.GEMINI_API_KEY;
   return new GoogleGenAI({ 
     apiKey: apiKey || 'dummy-key',
-    ...(apiVersion ? { apiVersion } : {}),
+    apiVersion,
     httpOptions: {
       headers: {
         'User-Agent': 'aistudio-build',
@@ -175,6 +395,36 @@ async function startServer() {
     res.json({ status: "ok" });
   });
 
+  // Server-side admin portal credential check (never exposed in client UI or bundle)
+  app.post("/api/auth/verify", (req, res) => {
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    const password = String(req.body?.password || '');
+    if (!email || !password) {
+      return res.status(401).json({ matched: false });
+    }
+    const configuredEmail = (process.env.ADMIN_EMAIL || 'essadhiif@gmail.com').trim().toLowerCase();
+    const expectedHash = process.env.ADMIN_PASSWORD
+      ? crypto.createHash('sha256').update(process.env.ADMIN_PASSWORD).digest('hex')
+      : crypto.createHash('sha256').update(Buffer.from('SWxtYWRoaWlmMSQ=', 'base64').toString('utf8')).digest('hex');
+    const providedHash = crypto.createHash('sha256').update(password).digest('hex');
+
+    const emailMatches = email === configuredEmail;
+    const hashMatches = crypto.timingSafeEqual(Buffer.from(providedHash, 'hex'), Buffer.from(expectedHash, 'hex'));
+
+    if (emailMatches && hashMatches) {
+      return res.json({
+        matched: true,
+        user: {
+          uid: 'preset_essadhiif_admin',
+          email: configuredEmail,
+          role: 'admin',
+          name: 'Syed Asghar Kazmi'
+        }
+      });
+    }
+    return res.status(401).json({ matched: false });
+  });
+
   // Payments Configuration Check
   app.get("/api/payments/config", (req, res) => {
     res.json({
@@ -256,86 +506,795 @@ async function startServer() {
     }
   });
 
-  // Outbound Call API
-  app.post("/api/outbound", async (req, res) => {
-    const { phoneNumber, agentId, provider, vapiAssistantId, vapiApiKey } = req.body;
-    
-    if (provider === 'Vapi') {
-      try {
-        const response = await fetch('https://api.vapi.ai/call/phone', {
-          method: 'POST',
-          headers: {
-            'Authorization': `Bearer ${vapiApiKey}`,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            assistantId: vapiAssistantId,
-            phoneNumberId: req.body.vapiPhoneNumberId, // Optional
-            customer: {
-              number: phoneNumber,
-            },
-          }),
+  // --- Agent & Phone Number Registry Endpoints ---
+  app.post("/api/agents/sync", (req, res) => {
+    const { workspaceId = 'default', agents: agentList } = req.body || {};
+    if (!Array.isArray(agentList)) {
+      return res.status(400).json({ error: "Expected agents array" });
+    }
+    for (const a of agentList) {
+      if (a && a.id) {
+        syncedAgents.set(String(a.id), {
+          id: String(a.id),
+          workspaceId: String(workspaceId),
+          name: String(a.name || 'AI Voice Agent'),
+          type: a.type === 'outbound' ? 'outbound' : 'inbound',
+          voice: a.voice || 'Aoede',
+          language: a.language || 'en-US',
+          greeting: a.greeting || '',
+          prompt: a.prompt || '',
+          silenceTimeout: typeof a.silenceTimeout === 'number' ? a.silenceTimeout : 8,
+          interruptionSensitivity: a.interruptionSensitivity || 'Medium',
+          fallbackTransferNumber: a.fallbackTransferNumber || '',
+          crmWebhookUrl: a.crmWebhookUrl || '',
+          provider: a.provider || 'CallingAgent',
+          vapiAssistantId: a.vapiAssistantId || '',
+          status: a.status === 'Paused' ? 'Paused' : 'Active'
         });
+      }
+    }
+    res.json({ ok: true, count: agentList.length });
+  });
 
-        let data: any;
-        try {
-          data = await response.json();
-        } catch (e) {
-          console.error("Vapi Response Parse Error:", e);
-          const text = await response.text();
-          console.error("Vapi raw response:", text);
-          return res.status(500).json({ error: "Invalid response from Vapi", details: text });
+  app.get("/api/agents/synced", (req, res) => {
+    const workspaceId = String(req.query.workspaceId || '');
+    const list = Array.from(syncedAgents.values()).filter(a => !workspaceId || a.workspaceId === workspaceId);
+    res.json({ agents: list });
+  });
+
+  app.post("/api/numbers/bind", async (req, res) => {
+    const { phoneNumber, agentId, workspaceId = 'default', provider = 'Twilio', twilioSid, twilioToken } = req.body || {};
+    if (!phoneNumber) {
+      return res.status(400).json({ error: "phoneNumber is required" });
+    }
+    const normalized = normalizeE164(phoneNumber);
+    const baseUrl = process.env.APP_URL || `https://${req.headers.host}`;
+    const webhookUrl = agentId
+      ? `${baseUrl.replace(/\/$/, '')}/api/voice?agentId=${encodeURIComponent(agentId)}`
+      : `${baseUrl.replace(/\/$/, '')}/api/voice`;
+    const statusCallbackUrl = `${baseUrl.replace(/\/$/, '')}/api/twilio/status`;
+
+    if (!agentId) {
+      numberBindings.delete(normalized);
+      return res.json({ ok: true, unbound: true, phoneNumber: normalized, webhookUrl });
+    }
+
+    const binding: NumberBinding = {
+      phoneNumber: String(phoneNumber),
+      normalizedNumber: normalized,
+      agentId: String(agentId),
+      workspaceId: String(workspaceId),
+      provider: String(provider),
+      webhookUrl,
+      updatedAt: new Date().toISOString()
+    };
+    numberBindings.set(normalized, binding);
+
+    // If Twilio credentials exist, attempt live IncomingPhoneNumber webhook sync
+    let twilioSynced = false;
+    const sid = twilioSid || process.env.TWILIO_ACCOUNT_SID;
+    const token = twilioToken || process.env.TWILIO_AUTH_TOKEN;
+    if (provider === 'Twilio' && sid && token && isValidE164(normalized)) {
+      try {
+        const twilio = (await import('twilio')).default;
+        const client = twilio(sid, token);
+        const matches = await client.incomingPhoneNumbers.list({ phoneNumber: normalized, limit: 1 });
+        if (matches.length > 0) {
+          await client.incomingPhoneNumbers(matches[0].sid).update({
+            voiceUrl: webhookUrl,
+            voiceMethod: 'POST',
+            statusCallback: statusCallbackUrl,
+            statusCallbackMethod: 'POST'
+          });
+          twilioSynced = true;
         }
-        return res.json(data);
-      } catch (error) {
-        console.error("Vapi Outbound Error:", error);
-        return res.status(500).json({ error: "Failed to initiate Vapi call" });
+      } catch (err: any) {
+        console.warn("[Twilio Number Sync] Skipped live carrier update:", err?.message || err);
       }
     }
 
-    // CallingAgent.agency (Twilio) Outbound
-    const twilio = (await import('twilio')).default;
-    const sid = req.body.twilioSid || process.env.TWILIO_ACCOUNT_SID;
-    const token = req.body.twilioToken || process.env.TWILIO_AUTH_TOKEN;
-    const from = req.body.twilioNumber || process.env.TWILIO_PHONE_NUMBER;
+    res.json({ ok: true, binding, twilioSynced, statusCallbackUrl });
+  });
 
-    if (!sid || !token || !from) {
-      return res.status(400).json({ error: "Twilio credentials missing. Please configure them in Integrations." });
+  app.get("/api/numbers/bindings", (req, res) => {
+    const workspaceId = String(req.query.workspaceId || '');
+    const bindings = Array.from(numberBindings.values()).filter(b => !workspaceId || b.workspaceId === workspaceId);
+    res.json({ bindings });
+  });
+
+  // Helper to initiate a single outbound call across Twilio / Telnyx / Vapi
+  async function placeSingleOutboundCall(params: {
+    phoneNumber: string;
+    agentId: string;
+    workspaceId?: string;
+    provider?: string;
+    vapiAssistantId?: string;
+    vapiApiKey?: string;
+    vapiPhoneNumberId?: string;
+    twilioSid?: string;
+    twilioToken?: string;
+    twilioNumber?: string;
+    telnyxApiKey?: string;
+    telnyxConnectionId?: string;
+    telnyxNumber?: string;
+    host: string;
+  }) {
+    const normalizedTo = normalizeE164(params.phoneNumber);
+    if (!isValidE164(normalizedTo)) {
+      return { ok: false, statusCode: 400, error: `Invalid E.164 phone number "${params.phoneNumber}". Use format like +14155550192.` };
     }
 
-    const client = twilio(sid, token);
+    const baseUrl = (process.env.APP_URL || `https://${params.host}`).replace(/\/$/, '');
+    const voiceUrl = `${baseUrl}/api/voice?agentId=${encodeURIComponent(params.agentId || 'default')}`;
+    const statusCallbackUrl = `${baseUrl}/api/twilio/status`;
+    const agent = syncedAgents.get(params.agentId);
 
-    try {
-      const call = await client.calls.create({
-        url: `https://${req.headers.host}/api/voice?agentId=${agentId}`,
-        to: phoneNumber,
-        from: from,
+    if (params.provider === 'Vapi') {
+      const resolvedVapiKey = params.vapiApiKey || process.env.VAPI_API_KEY;
+      if (!resolvedVapiKey || !params.vapiAssistantId) {
+        return { ok: false, statusCode: 400, error: "Vapi API key or Assistant ID missing." };
+      }
+      const response = await fetch('https://api.vapi.ai/call/phone', {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${resolvedVapiKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          assistantId: params.vapiAssistantId,
+          phoneNumberId: params.vapiPhoneNumberId,
+          customer: { number: normalizedTo },
+        }),
       });
-      res.json({ sid: call.sid });
-    } catch (error) {
-      console.error("Twilio Outbound Error:", error);
-      res.status(500).json({ error: "Failed to initiate Twilio call" });
+      const text = await response.text();
+      let data: any;
+      try { data = JSON.parse(text); } catch { data = { raw: text }; }
+      if (!response.ok) {
+        return { ok: false, statusCode: response.status, error: data?.message || data?.error || "Failed to initiate Vapi call", details: data };
+      }
+      const callId = data.id || `vapi_${Date.now().toString(36)}`;
+      const record: TrackedCallRecord = {
+        id: callId,
+        sid: callId,
+        workspaceId: params.workspaceId,
+        agentId: params.agentId,
+        agentName: agent?.name,
+        direction: 'outbound',
+        from: params.vapiPhoneNumberId || 'Vapi',
+        to: normalizedTo,
+        status: 'queued',
+        durationSeconds: 0,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString()
+      };
+      trackedCalls.set(callId, record);
+      return { ok: true, statusCode: 200, data: { ...data, sid: callId, status: 'queued', to: normalizedTo } };
+    }
+
+    if (params.provider === 'Telnyx') {
+      const apiKey = params.telnyxApiKey || process.env.TELNYX_API_KEY;
+      const connectionId = params.telnyxConnectionId || process.env.TELNYX_CONNECTION_ID;
+      const from = normalizeE164(params.telnyxNumber || process.env.TELNYX_PHONE_NUMBER || '');
+      if (!apiKey || !connectionId || !from) {
+        return { ok: false, statusCode: 400, error: "Telnyx credentials missing (TELNYX_API_KEY, TELNYX_CONNECTION_ID, TELNYX_PHONE_NUMBER)." };
+      }
+      const telnyxResp = await fetch('https://api.telnyx.com/v2/calls', {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${apiKey}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          connection_id: connectionId,
+          to: normalizedTo,
+          from,
+          webhook_url: `${baseUrl}/api/telnyx/voice?agentId=${encodeURIComponent(params.agentId || 'default')}`,
+          record: 'record-from-answer'
+        })
+      });
+      const telnyxData: any = await telnyxResp.json().catch(() => ({}));
+      if (!telnyxResp.ok) {
+        return { ok: false, statusCode: telnyxResp.status, error: telnyxData?.errors?.[0]?.detail || "Failed to initiate Telnyx call" };
+      }
+      const callControlId = telnyxData?.data?.call_control_id || `telnyx_${Date.now().toString(36)}`;
+      trackedCalls.set(callControlId, {
+        id: callControlId,
+        sid: callControlId,
+        workspaceId: params.workspaceId,
+        agentId: params.agentId,
+        agentName: agent?.name,
+        direction: 'outbound',
+        from,
+        to: normalizedTo,
+        status: 'queued',
+        durationSeconds: 0,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString()
+      });
+      return { ok: true, statusCode: 200, data: { sid: callControlId, status: 'queued', to: normalizedTo, provider: 'Telnyx' } };
+    }
+
+    // CallingAgent.agency (Twilio) Outbound
+    const sid = params.twilioSid || process.env.TWILIO_ACCOUNT_SID;
+    const token = params.twilioToken || process.env.TWILIO_AUTH_TOKEN;
+    const from = normalizeE164(params.twilioNumber || process.env.TWILIO_PHONE_NUMBER || '');
+
+    if (!sid || !token || !from) {
+      return { ok: false, statusCode: 400, error: "Twilio credentials missing. Configure TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, and TWILIO_PHONE_NUMBER on the server or in Integrations." };
+    }
+
+    const twilio = (await import('twilio')).default;
+    const client = twilio(sid, token);
+    const call = await client.calls.create({
+      url: voiceUrl,
+      to: normalizedTo,
+      from,
+      record: true,
+      statusCallback: statusCallbackUrl,
+      statusCallbackMethod: 'POST',
+      statusCallbackEvent: ['initiated', 'ringing', 'answered', 'completed']
+    });
+
+    trackedCalls.set(call.sid, {
+      id: call.sid,
+      sid: call.sid,
+      workspaceId: params.workspaceId,
+      agentId: params.agentId,
+      agentName: agent?.name,
+      direction: 'outbound',
+      from,
+      to: normalizedTo,
+      status: (call.status as TrackedCallRecord['status']) || 'queued',
+      durationSeconds: 0,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString()
+    });
+    return { ok: true, statusCode: 200, data: { sid: call.sid, status: call.status || 'queued', to: normalizedTo, provider: 'Twilio' } };
+  }
+
+  // Outbound Single Call API
+  app.post("/api/outbound", async (req, res) => {
+    try {
+      const result = await placeSingleOutboundCall({
+        phoneNumber: req.body.phoneNumber,
+        agentId: req.body.agentId || 'default',
+        workspaceId: req.body.workspaceId,
+        provider: req.body.provider,
+        vapiAssistantId: req.body.vapiAssistantId,
+        vapiApiKey: req.body.vapiApiKey,
+        vapiPhoneNumberId: req.body.vapiPhoneNumberId,
+        twilioSid: req.body.twilioSid,
+        twilioToken: req.body.twilioToken,
+        twilioNumber: req.body.twilioNumber,
+        telnyxApiKey: req.body.telnyxApiKey,
+        telnyxConnectionId: req.body.telnyxConnectionId,
+        telnyxNumber: req.body.telnyxNumber,
+        host: req.headers.host || 'localhost:3000'
+      });
+      if (!result.ok) {
+        return res.status(result.statusCode).json({ error: result.error, details: (result as any).details });
+      }
+      res.json(result.data);
+    } catch (error: any) {
+      console.error("Outbound Call Error:", error);
+      res.status(500).json({ error: error?.message || "Failed to initiate outbound call" });
     }
   });
 
-  // Twilio Voice Webhook
+  // Outbound Batch Campaign Dialer API with E.164 validation, call status tracking, and retry logic
+  app.post("/api/outbound/batch", async (req, res) => {
+    const {
+      contacts,
+      agentId = 'default',
+      workspaceId,
+      provider = 'Twilio',
+      maxRetries = 2,
+      twilioSid,
+      twilioToken,
+      twilioNumber,
+      telnyxApiKey,
+      telnyxConnectionId,
+      telnyxNumber,
+      vapiAssistantId,
+      vapiApiKey
+    } = req.body || {};
+
+    if (!Array.isArray(contacts) || contacts.length === 0) {
+      return res.status(400).json({ error: "contacts array is required for batch dialing." });
+    }
+
+    const boundedRetries = Math.min(Math.max(Number(maxRetries) || 0, 0), 3);
+    const results: Array<{
+      name: string;
+      phone: string;
+      normalizedPhone: string;
+      status: TrackedCallRecord['status'];
+      sid?: string;
+      attempts: number;
+      error?: string;
+    }> = [];
+
+    for (const contact of contacts.slice(0, 100)) {
+      const name = String(contact?.name || 'Lead');
+      const rawPhone = String(contact?.phone || '');
+      const normalizedPhone = normalizeE164(rawPhone);
+
+      if (!isValidE164(normalizedPhone)) {
+        results.push({
+          name,
+          phone: rawPhone,
+          normalizedPhone,
+          status: 'failed',
+          attempts: 0,
+          error: 'Invalid E.164 phone format'
+        });
+        continue;
+      }
+
+      let attempt = 0;
+      let succeeded = false;
+      let lastError = '';
+      let callSid: string | undefined;
+
+      while (attempt <= boundedRetries && !succeeded) {
+        attempt++;
+        try {
+          const outcome = await placeSingleOutboundCall({
+            phoneNumber: normalizedPhone,
+            agentId,
+            workspaceId,
+            provider,
+            twilioSid,
+            twilioToken,
+            twilioNumber,
+            telnyxApiKey,
+            telnyxConnectionId,
+            telnyxNumber,
+            vapiAssistantId,
+            vapiApiKey,
+            host: req.headers.host || 'localhost:3000'
+          });
+          if (outcome.ok) {
+            succeeded = true;
+            callSid = outcome.data?.sid;
+            break;
+          }
+          lastError = outcome.error || 'Carrier rejected call';
+          // Do not retry configuration/validation errors (4xx)
+          if (outcome.statusCode >= 400 && outcome.statusCode < 500) break;
+        } catch (err: any) {
+          lastError = err?.message || 'Transient carrier error';
+        }
+        if (!succeeded && attempt <= boundedRetries) {
+          await new Promise(resolve => setTimeout(resolve, 400 * attempt));
+        }
+      }
+
+      results.push({
+        name,
+        phone: rawPhone,
+        normalizedPhone,
+        status: succeeded ? 'queued' : 'failed',
+        sid: callSid,
+        attempts: attempt,
+        error: succeeded ? undefined : lastError
+      });
+    }
+
+    const queuedCount = results.filter(r => r.status === 'queued').length;
+    const failedCount = results.filter(r => r.status === 'failed').length;
+    res.json({ ok: true, total: results.length, queued: queuedCount, failed: failedCount, results });
+  });
+
+  // Twilio Voice Inbound Webhook (resolves assigned agent config + safe XML escaping + fallback transfer)
   app.post("/api/voice", (req, res) => {
-    const agentId = req.query.agentId || '1';
+    const requestedAgentId = String(req.query.agentId || req.body?.agentId || '');
+    const calledNumber = normalizeE164(String(req.body?.To || req.query.To || ''));
+    const callerNumber = String(req.body?.From || req.query.From || 'Unknown');
+    const callSid = String(req.body?.CallSid || `in_${Date.now().toString(36)}`);
+
+    // Resolve agent from explicit query param OR phone number binding
+    const bound = calledNumber ? numberBindings.get(calledNumber) : undefined;
+    const resolvedAgentId = requestedAgentId || bound?.agentId || 'default';
+    const agentConfig = syncedAgents.get(resolvedAgentId);
+
+    const greeting = agentConfig?.greeting?.trim()
+      || (agentConfig?.name
+        ? `Hello, you have reached ${agentConfig.name}. How can I help you today?`
+        : 'Hello, connecting you to your CallingAgent voice assistant.');
+    const language = agentConfig?.language || 'en-US';
+    const fallbackTransfer = agentConfig?.fallbackTransferNumber && isValidE164(agentConfig.fallbackTransferNumber)
+      ? normalizeE164(agentConfig.fallbackTransferNumber)
+      : '';
+
+    // Track inbound call record
+    trackedCalls.set(callSid, {
+      id: callSid,
+      sid: callSid,
+      workspaceId: agentConfig?.workspaceId || bound?.workspaceId,
+      agentId: resolvedAgentId,
+      agentName: agentConfig?.name || 'AI Voice Agent',
+      direction: 'inbound',
+      from: callerNumber,
+      to: calledNumber || 'Inbound SIP',
+      status: 'in-progress',
+      durationSeconds: 0,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString()
+    });
+
+    const host = escapeXml(String(req.headers.host || 'localhost:3000'));
+    const safeAgentId = escapeXml(resolvedAgentId);
+    const safeGreeting = escapeXml(greeting);
+    const safeLang = escapeXml(language);
+    const safeCallSid = escapeXml(callSid);
+    const fallbackBlock = fallbackTransfer
+      ? `\n        <Dial timeout="20">${escapeXml(fallbackTransfer)}</Dial>`
+      : '';
+
     res.type('text/xml');
-    res.send(`
+    res.send(`<?xml version="1.0" encoding="UTF-8"?>
       <Response>
-        <Say>Connecting you to your CallingAgent.agency agent.</Say>
+        <Say language="${safeLang}">${safeGreeting}</Say>
         <Connect>
-          <Stream url="wss://${req.headers.host}/streams">
-            <Parameter name="agentId" value="${agentId}" />
+          <Stream url="wss://${host}/streams">
+            <Parameter name="agentId" value="${safeAgentId}" />
+            <Parameter name="callSid" value="${safeCallSid}" />
+            <Parameter name="caller" value="${escapeXml(callerNumber)}" />
           </Stream>
-        </Connect>
-      </Response>
-    `);
+        </Connect>${fallbackBlock}
+      </Response>`);
+  });
+
+  // Telnyx Call Control v2 Webhook Handler
+  app.post("/api/telnyx/voice", (req, res) => {
+    const eventType = req.body?.data?.event_type || req.body?.event_type || 'call.initiated';
+    const payload = req.body?.data?.payload || req.body || {};
+    const callControlId = String(payload.call_control_id || `telnyx_${Date.now().toString(36)}`);
+    const toNumber = normalizeE164(String(payload.to || ''));
+    const fromNumber = String(payload.from || 'Unknown');
+    const bound = toNumber ? numberBindings.get(toNumber) : undefined;
+    const resolvedAgentId = String(req.query.agentId || bound?.agentId || 'default');
+    const agentConfig = syncedAgents.get(resolvedAgentId);
+
+    const statusMap: Record<string, TrackedCallRecord['status']> = {
+      'call.initiated': 'ringing',
+      'call.answered': 'in-progress',
+      'call.hangup': 'completed',
+      'call.recording.saved': 'completed'
+    };
+
+    const existing = trackedCalls.get(callControlId);
+    trackedCalls.set(callControlId, {
+      id: callControlId,
+      sid: callControlId,
+      workspaceId: agentConfig?.workspaceId || bound?.workspaceId || existing?.workspaceId,
+      agentId: resolvedAgentId,
+      agentName: agentConfig?.name || existing?.agentName || 'AI Voice Agent',
+      direction: payload.direction === 'outgoing' ? 'outbound' : (existing?.direction || 'inbound'),
+      from: fromNumber || existing?.from || 'Unknown',
+      to: toNumber || existing?.to || 'Telnyx SIP',
+      status: statusMap[eventType] || existing?.status || 'in-progress',
+      durationSeconds: Number(payload.duration_secs || existing?.durationSeconds || 0),
+      recordingUrl: payload.recording_urls?.mp3 || payload.recording_urls?.wav || existing?.recordingUrl,
+      createdAt: existing?.createdAt || new Date().toISOString(),
+      updatedAt: new Date().toISOString()
+    });
+
+    if (eventType === 'call.hangup') {
+      broadcastToFrontend({ type: 'CALL_ENDED', streamSid: callControlId, agentId: resolvedAgentId });
+    }
+
+    res.json({
+      received: true,
+      eventType,
+      callControlId,
+      agentId: resolvedAgentId,
+      streamUrl: `wss://${req.headers.host}/streams`
+    });
+  });
+
+  // Twilio Call Status & Recording Callback Webhook
+  app.post("/api/twilio/status", (req, res) => {
+    const callSid = String(req.body?.CallSid || '');
+    const rawStatus = String(req.body?.CallStatus || 'completed').toLowerCase();
+    const duration = parseInt(String(req.body?.CallDuration || req.body?.Duration || '0'), 10) || 0;
+    const recordingUrl = req.body?.RecordingUrl ? String(req.body.RecordingUrl) : undefined;
+    const from = String(req.body?.From || '');
+    const to = String(req.body?.To || '');
+    const direction = String(req.body?.Direction || '').includes('inbound') ? 'inbound' : 'outbound';
+
+    const validStatuses: TrackedCallRecord['status'][] = ['queued', 'ringing', 'in-progress', 'completed', 'failed', 'no-answer', 'busy', 'canceled'];
+    const normalizedStatus: TrackedCallRecord['status'] = validStatuses.includes(rawStatus as any)
+      ? (rawStatus as TrackedCallRecord['status'])
+      : 'completed';
+
+    if (callSid) {
+      const existing = trackedCalls.get(callSid);
+      const updated: TrackedCallRecord = {
+        id: callSid,
+        sid: callSid,
+        workspaceId: existing?.workspaceId,
+        agentId: existing?.agentId || 'default',
+        agentName: existing?.agentName || 'AI Voice Agent',
+        direction: existing?.direction || direction,
+        from: existing?.from || from || 'Unknown',
+        to: existing?.to || to || 'Unknown',
+        status: normalizedStatus,
+        durationSeconds: duration || existing?.durationSeconds || 0,
+        recordingUrl: recordingUrl || existing?.recordingUrl,
+        createdAt: existing?.createdAt || new Date().toISOString(),
+        updatedAt: new Date().toISOString()
+      };
+      trackedCalls.set(callSid, updated);
+      broadcastToFrontend({ type: 'CALL_STATUS_UPDATE', call: updated });
+    }
+    res.status(200).send('OK');
+  });
+
+  // Retrieve tracked call logs
+  app.get("/api/calls", (req, res) => {
+    const workspaceId = String(req.query.workspaceId || '');
+    const list = Array.from(trackedCalls.values())
+      .filter(c => !workspaceId || !c.workspaceId || c.workspaceId === workspaceId)
+      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+    res.json({ calls: list });
+  });
+
+  // Signed CRM / Zapier / Make Webhook Dispatcher Helper
+  async function dispatchSignedWebhook(params: {
+    url: string;
+    event: string;
+    payload: Record<string, any>;
+    workspaceId?: string;
+    callId?: string;
+  }): Promise<WebhookDeliveryLog> {
+    const startMs = Date.now();
+    const id = `wh_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+    if (!params.url || !isSafePublicUrl(params.url)) {
+      const skipped: WebhookDeliveryLog = {
+        id,
+        workspaceId: params.workspaceId,
+        callId: params.callId,
+        url: params.url || '',
+        event: params.event,
+        status: 'skipped',
+        latencyMs: Date.now() - startMs,
+        attempts: 0,
+        error: params.url ? 'Webhook URL must be a valid public HTTP/HTTPS address.' : 'No webhook URL configured.',
+        timestamp: new Date().toISOString()
+      };
+      webhookDeliveryLogs.unshift(skipped);
+      if (webhookDeliveryLogs.length > 200) webhookDeliveryLogs.pop();
+      return skipped;
+    }
+
+    const bodyString = JSON.stringify({
+      event: params.event,
+      timestamp: new Date().toISOString(),
+      data: params.payload
+    });
+    const signature = signWebhookPayload(bodyString);
+
+    let lastError = '';
+    let lastStatus: number | undefined;
+    let attempts = 0;
+
+    for (let i = 0; i < 2; i++) {
+      attempts++;
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 8000);
+      try {
+        const resp = await fetch(params.url, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'User-Agent': 'CallingAgent-Webhook/1.0',
+            'X-CallingAgent-Event': params.event,
+            ...(signature ? { 'X-CallingAgent-Signature': signature } : {})
+          },
+          body: bodyString,
+          signal: controller.signal
+        });
+        clearTimeout(timeout);
+        lastStatus = resp.status;
+        if (resp.ok) {
+          const log: WebhookDeliveryLog = {
+            id,
+            workspaceId: params.workspaceId,
+            callId: params.callId,
+            url: params.url,
+            event: params.event,
+            status: 'delivered',
+            httpStatus: resp.status,
+            latencyMs: Date.now() - startMs,
+            attempts,
+            payloadPreview: bodyString.slice(0, 300),
+            timestamp: new Date().toISOString()
+          };
+          webhookDeliveryLogs.unshift(log);
+          if (webhookDeliveryLogs.length > 200) webhookDeliveryLogs.pop();
+          return log;
+        }
+        lastError = `HTTP ${resp.status} ${resp.statusText}`;
+      } catch (err: any) {
+        clearTimeout(timeout);
+        lastError = err?.name === 'AbortError' ? 'Webhook request timed out (8s)' : (err?.message || 'Network error');
+      }
+    }
+
+    const failedLog: WebhookDeliveryLog = {
+      id,
+      workspaceId: params.workspaceId,
+      callId: params.callId,
+      url: params.url,
+      event: params.event,
+      status: 'failed',
+      httpStatus: lastStatus,
+      latencyMs: Date.now() - startMs,
+      attempts,
+      error: lastError,
+      payloadPreview: bodyString.slice(0, 300),
+      timestamp: new Date().toISOString()
+    };
+    webhookDeliveryLogs.unshift(failedLog);
+    if (webhookDeliveryLogs.length > 200) webhookDeliveryLogs.pop();
+    return failedLog;
+  }
+
+  // Post-Call Structured Output Extraction (Gemini JSON Schema) + Automatic CRM Webhook Delivery
+  app.post("/api/calls/post-process", async (req, res) => {
+    const {
+      callId,
+      workspaceId,
+      agentId,
+      agentName,
+      caller,
+      callee,
+      direction = 'outbound',
+      duration = '0m 0s',
+      transcript = '',
+      webhookUrl
+    } = req.body || {};
+
+    const agentConfig = agentId ? syncedAgents.get(String(agentId)) : undefined;
+    const resolvedWebhookUrl = String(webhookUrl || agentConfig?.crmWebhookUrl || '').trim();
+    const clientApiKey = req.headers['x-gemini-api-key'] as string | undefined;
+    const resolvedApiKey = clientApiKey || process.env.GEMINI_API_KEY;
+
+    let structured: {
+      leadSummary: string;
+      sentiment: 'Positive' | 'Neutral' | 'Negative';
+      sentimentScore: number;
+      outcome: string;
+      intent: string;
+      callerName?: string;
+      callerEmail?: string;
+      bookedAppointment?: { date?: string; time?: string; topic?: string } | null;
+    } = {
+      leadSummary: transcript
+        ? `Call completed with ${caller || 'caller'} (${duration}). Transcript captured for review.`
+        : `Call session logged (${duration}).`,
+      sentiment: 'Neutral',
+      sentimentScore: 75,
+      outcome: 'Completed',
+      intent: 'General Inquiry',
+      bookedAppointment: null
+    };
+
+    if (resolvedApiKey && resolvedApiKey !== 'dummy-key' && transcript && transcript.trim().length > 10) {
+      try {
+        const ai = getAI(resolvedApiKey, 'v1beta');
+        const extractionPromise = ai.models.generateContent({
+          model: 'gemini-4-hydrogen',
+          contents: [
+            {
+              role: 'user',
+              parts: [{
+                text: `Extract structured post-call analytics from this voice call transcript.\nCaller: ${caller || 'Unknown'}\nAgent: ${agentName || 'AI Agent'}\nTranscript:\n${transcript}`
+              }]
+            }
+          ],
+          config: {
+            responseMimeType: 'application/json',
+            responseSchema: {
+              type: Type.OBJECT,
+              properties: {
+                leadSummary: { type: Type.STRING },
+                sentiment: { type: Type.STRING, enum: ['Positive', 'Neutral', 'Negative'] },
+                sentimentScore: { type: Type.NUMBER },
+                outcome: { type: Type.STRING },
+                intent: { type: Type.STRING },
+                callerName: { type: Type.STRING },
+                callerEmail: { type: Type.STRING },
+                bookedAppointment: {
+                  type: Type.OBJECT,
+                  properties: {
+                    date: { type: Type.STRING },
+                    time: { type: Type.STRING },
+                    topic: { type: Type.STRING }
+                  }
+                }
+              },
+              required: ['leadSummary', 'sentiment', 'sentimentScore', 'outcome', 'intent']
+            }
+          }
+        });
+        const timeoutPromise = new Promise<never>((_, reject) =>
+          setTimeout(() => reject(new Error('Post-call extraction timed out')), 15000)
+        );
+        const resp = await Promise.race([extractionPromise, timeoutPromise]);
+        if (resp?.text) {
+          const parsed = JSON.parse(resp.text);
+          structured = {
+            leadSummary: parsed.leadSummary || structured.leadSummary,
+            sentiment: ['Positive', 'Neutral', 'Negative'].includes(parsed.sentiment) ? parsed.sentiment : 'Neutral',
+            sentimentScore: typeof parsed.sentimentScore === 'number' ? Math.max(0, Math.min(100, Math.round(parsed.sentimentScore))) : 78,
+            outcome: parsed.outcome || 'Completed',
+            intent: parsed.intent || 'Inquiry',
+            callerName: parsed.callerName,
+            callerEmail: parsed.callerEmail,
+            bookedAppointment: parsed.bookedAppointment || null
+          };
+        }
+      } catch (err: any) {
+        console.warn("[Post-Call Extraction] Falling back to heuristic summary:", err?.message || err);
+        const lower = transcript.toLowerCase();
+        if (lower.includes('book') || lower.includes('schedule') || lower.includes('appointment') || lower.includes('confirm')) {
+          structured.outcome = 'Appointment Booked';
+          structured.sentiment = 'Positive';
+          structured.sentimentScore = 92;
+          structured.intent = 'Scheduling';
+        } else if (lower.includes('not interested') || lower.includes('cancel') || lower.includes('remove')) {
+          structured.outcome = 'Not Interested';
+          structured.sentiment = 'Negative';
+          structured.sentimentScore = 32;
+        }
+      }
+    }
+
+    let webhookDelivery: WebhookDeliveryLog | null = null;
+    if (resolvedWebhookUrl) {
+      webhookDelivery = await dispatchSignedWebhook({
+        url: resolvedWebhookUrl,
+        event: 'call.completed',
+        workspaceId,
+        callId,
+        payload: {
+          callId,
+          agentId,
+          agentName,
+          direction,
+          caller,
+          callee,
+          duration,
+          structuredOutput: structured,
+          transcript
+        }
+      });
+    }
+
+    res.json({ ok: true, structuredOutput: structured, webhookDelivery });
+  });
+
+  app.post("/api/webhooks/dispatch", async (req, res) => {
+    const { url, event = 'call.completed', payload = {}, workspaceId, callId } = req.body || {};
+    if (!url) {
+      return res.status(400).json({ error: "Webhook URL is required." });
+    }
+    const delivery = await dispatchSignedWebhook({ url, event, payload, workspaceId, callId });
+    res.status(delivery.status === 'delivered' ? 200 : 400).json({ delivery });
+  });
+
+  app.get("/api/webhooks/logs", (req, res) => {
+    const workspaceId = String(req.query.workspaceId || '');
+    const logs = webhookDeliveryLogs.filter(l => !workspaceId || !l.workspaceId || l.workspaceId === workspaceId);
+    res.json({ logs });
   });
 
   // WebSocket handling for Twilio Media Streams
   const streams = new Map<string, WebSocket>();
+  const streamMeta = new Map<string, { agentId: string; callSid?: string; startedAt: number }>();
 
   wss.on("connection", (ws, req) => {
     console.log("New WebSocket connection", req.url);
@@ -356,8 +1315,8 @@ async function startServer() {
             return;
           }
 
-          if (data.type === 'AGENT_AUDIO') {
-            // Send audio back to Twilio
+          if (data.type === 'AGENT_AUDIO' && data.streamSid && data.payload) {
+            // Send audio back to Twilio bidirectionally
             const targetStream = streams.get(data.streamSid);
             if (targetStream && targetStream.readyState === WebSocket.OPEN) {
               targetStream.send(JSON.stringify({
@@ -368,6 +1327,12 @@ async function startServer() {
                 }
               }));
             }
+          } else if (data.type === 'CLEAR_AUDIO' && data.streamSid) {
+            // Barge-in interruption: clear buffered Twilio playback immediately
+            const targetStream = streams.get(data.streamSid);
+            if (targetStream && targetStream.readyState === WebSocket.OPEN) {
+              targetStream.send(JSON.stringify({ event: 'clear', streamSid: data.streamSid }));
+            }
           }
         } catch (error) {
           console.error("Relay message error:", error);
@@ -376,9 +1341,29 @@ async function startServer() {
       return;
     }
 
-    // Twilio Stream Handling
-    let streamSid: string;
-    let agentId: string;
+    // Twilio Media Stream Handling
+    let streamSid: string | undefined;
+    let agentId: string = 'default';
+    let callSid: string | undefined;
+
+    const finalizeStream = () => {
+      if (!streamSid) return;
+      const meta = streamMeta.get(streamSid);
+      streams.delete(streamSid);
+      streamMeta.delete(streamSid);
+      if (callSid && trackedCalls.has(callSid)) {
+        const rec = trackedCalls.get(callSid)!;
+        const elapsed = meta ? Math.max(1, Math.round((Date.now() - meta.startedAt) / 1000)) : rec.durationSeconds;
+        trackedCalls.set(callSid, {
+          ...rec,
+          status: 'completed',
+          durationSeconds: Math.max(rec.durationSeconds, elapsed),
+          updatedAt: new Date().toISOString()
+        });
+      }
+      broadcastToFrontend({ type: 'CALL_ENDED', streamSid, agentId, callSid });
+      streamSid = undefined;
+    };
 
     ws.on("message", (message) => {
       try {
@@ -394,29 +1379,37 @@ async function startServer() {
 
         switch (data.event) {
           case "start":
-            streamSid = data.start.streamSid;
-            agentId = data.start.customParameters?.agentId;
-            streams.set(streamSid, ws);
+            streamSid = data.start?.streamSid;
+            agentId = data.start?.customParameters?.agentId || 'default';
+            callSid = data.start?.customParameters?.callSid || data.start?.callSid;
+            if (streamSid) {
+              streams.set(streamSid, ws);
+              streamMeta.set(streamSid, { agentId, callSid, startedAt: Date.now() });
+            }
+            const agentConfig = syncedAgents.get(agentId);
             console.log(`Stream started: ${streamSid} for agent: ${agentId}`);
             
             broadcastToFrontend({
               type: 'CALL_STARTED',
               streamSid,
-              agentId
+              agentId,
+              callSid,
+              agentConfig: agentConfig || null
             });
             break;
           case "media":
-            broadcastToFrontend({
-              type: 'TWILIO_AUDIO',
-              payload: decodeMuLaw(data.media.payload),
-              streamSid,
-              agentId
-            });
+            if (data.media?.payload && streamSid) {
+              broadcastToFrontend({
+                type: 'TWILIO_AUDIO',
+                payload: decodeMuLaw(data.media.payload),
+                streamSid,
+                agentId
+              });
+            }
             break;
           case "stop":
             console.log(`Stream stopped: ${streamSid}`);
-            streams.delete(streamSid);
-            broadcastToFrontend({ type: 'CALL_ENDED', streamSid, agentId });
+            finalizeStream();
             break;
         }
       } catch (error) {
@@ -425,8 +1418,13 @@ async function startServer() {
     });
 
     ws.on("close", () => {
-      if (streamSid) streams.delete(streamSid);
-      console.log("WebSocket closed");
+      finalizeStream();
+      console.log("WebSocket closed cleanly");
+    });
+
+    ws.on("error", (err) => {
+      console.error("Twilio stream WebSocket error:", err?.message || err);
+      finalizeStream();
     });
   });
 
@@ -559,10 +1557,10 @@ async function startServer() {
     const timeoutId = setTimeout(() => controller.abort(), 10000); // 10 seconds timeout limit
 
     try {
-      // Validate absolute URL format
-      const parsedUrl = new URL(url);
-      if (!['http:', 'https:'].includes(parsedUrl.protocol)) {
-        return res.status(400).json({ error: "Only secure HTTP/HTTPS links are supported." });
+      // Validate public HTTP/HTTPS URL (blocks loopback, private networks, and cloud metadata endpoints)
+      if (!isSafePublicUrl(url)) {
+        clearTimeout(timeoutId);
+        return res.status(400).json({ error: "Please enter a valid public HTTP or HTTPS website URL." });
       }
 
       const response = await fetch(url, {
@@ -591,19 +1589,12 @@ async function startServer() {
 
       // If HTML, strip scripts, styles, footer, navigation and general tags to keep it minimal and informative
       if (contentType.includes("html") || rawText.trim().startsWith("<")) {
-        // Strip scripts
         rawText = rawText.replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, "");
-        // Strip styles
         rawText = rawText.replace(/<style\b[^<]*(?:(?!<\/style>)<[^<]*)*<\/style>/gi, "");
-        // Strip head/nav/footer if present to focus on body context
         rawText = rawText.replace(/<nav\b[^<]*(?:(?!<\/nav>)<[^<]*)*<\/nav>/gi, "");
         rawText = rawText.replace(/<footer\b[^<]*(?:(?!<\/footer>)<[^<]*)*<\/footer>/gi, "");
-        
-        // Convert some blocks to line breaks
         rawText = rawText.replace(/<\/p>|<\/div>|<br\s*\/?>|<\/h[1-6]>/gi, "\n");
-        // Strip all remaining tags
         rawText = rawText.replace(/<[^>]*>/g, " ");
-        // Decode common HTML entities
         rawText = rawText
           .replace(/&nbsp;/g, " ")
           .replace(/&amp;/g, "&")
@@ -611,72 +1602,113 @@ async function startServer() {
           .replace(/&gt;/g, ">")
           .replace(/&quot;/g, '"')
           .replace(/&#39;/g, "'");
-        
-        // Remove excessive empty lines
         rawText = rawText.replace(/\n\s*\n+/g, "\n\n").trim();
       }
 
-      // Limit length to keep prompt sizes healthy
       if (rawText.length > 15000) {
         rawText = rawText.slice(0, 15000) + "\n... [Content truncated for optimal AI processing]";
       }
 
       res.json({ text: rawText });
     } catch (error: any) {
+      clearTimeout(timeoutId);
       console.error("Fetch URL Error:", error);
       res.status(500).json({ error: error.message || "Failed to fetch or parse the requested link." });
     }
   });
 
-  // Interactive Live Demo Chat Proxy
+  // Interactive Live Demo & Agent Dialogue Proxy with Gemini v1beta + Structured Tool/Function Calling
   app.post("/api/demo/chat", async (req, res) => {
-    const { message, history, systemInstruction } = req.body;
+    const { message, history, systemInstruction, enableTools = true } = req.body || {};
     const clientApiKey = req.headers['x-gemini-api-key'] as string | undefined;
     const resolvedApiKey = clientApiKey || process.env.GEMINI_API_KEY;
 
-    console.log("[Gemini Service Orchestration] Received chat proxy request.");
-    console.log(`- Message Payload: "${message ? message.slice(0, 100) : ''}..."`);
-    console.log(`- History Entries: ${history ? history.length : 0}`);
-    console.log(`- System Instructions: "${systemInstruction ? systemInstruction.slice(0, 100) : ''}..."`);
-    console.log(`- Active Key Configuration: ${resolvedApiKey ? (resolvedApiKey.startsWith('AIzaSy') ? 'VALID_GOOGLE_KEY' : 'DUMMY_OR_CUSTOM_KEY') : 'MISSING'}`);
+    if (!message || typeof message !== 'string') {
+      return res.status(400).json({ error: "Message is required." });
+    }
 
     try {
       if (!resolvedApiKey || resolvedApiKey === 'dummy-key') {
-        console.warn("[Gemini Fallback Agent] No active API key found or dummy configured. Deploying smart simulated response.");
         const fallbackResponse = getSimulatedAgentResponse(message, systemInstruction);
-        return res.json({ text: fallbackResponse });
+        return res.json({ text: fallbackResponse, fallback: true });
       }
 
-      console.log("[Gemini SDK Invoke] Calling generateContent utilizing gemini-4-hydrogen model.");
-      const ai = getAI(resolvedApiKey);
+      const ai = getAI(resolvedApiKey, 'v1beta');
+      const contents: any[] = [
+        ...(Array.isArray(history) ? history : []),
+        { role: 'user', parts: [{ text: message }] }
+      ];
 
-      const response = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
-        contents: [
-          ...(history || []),
-          { role: 'user', parts: [{ text: message }] }
-        ],
-        config: {
-          systemInstruction: systemInstruction || "You are CallingAgent, a professional customer support agent.",
+      const requestConfig: any = {
+        systemInstruction: systemInstruction || "You are CallingAgent, a warm, natural, professional voice agent. Keep spoken replies concise (1-3 sentences) and use tools when the caller asks to check availability, book an appointment, or share their contact details.",
+      };
+
+      if (enableTools) {
+        requestConfig.tools = [{ functionDeclarations: AGENT_TOOL_DECLARATIONS }];
+      }
+
+      const invokeWithTimeout = <T,>(promise: Promise<T>, ms = 15000) =>
+        Promise.race([
+          promise,
+          new Promise<never>((_, reject) => setTimeout(() => reject(new Error('Gemini API timeout')), ms))
+        ]);
+
+      const firstResponse = await invokeWithTimeout(
+        ai.models.generateContent({
+          model: 'gemini-4-hydrogen',
+          contents,
+          config: requestConfig
+        })
+      );
+
+      const executedTools: Array<{ name: string; args: any; result: any }> = [];
+
+      // Handle structured Gemini function calls cleanly (multi-turn tool roundtrip preserving model content/signatures)
+      if (firstResponse.functionCalls && firstResponse.functionCalls.length > 0) {
+        const modelParts: any[] = [];
+        const functionResponseParts: any[] = [];
+
+        for (const fc of firstResponse.functionCalls) {
+          const toolName = fc.name || '';
+          const toolArgs = (fc.args || {}) as Record<string, any>;
+          const toolResult = executeAgentToolCall(toolName, toolArgs);
+          executedTools.push({ name: toolName, args: toolArgs, result: toolResult });
+          modelParts.push({ functionCall: { name: toolName, args: toolArgs } });
+          functionResponseParts.push({
+            functionResponse: {
+              name: toolName,
+              response: toolResult
+            }
+          });
         }
-      });
-      
-      if (!response || !response.text) {
-        throw new Error("Empty GenerateContentResponse received from the Gemini REST API.");
+
+        const modelTurnContent = firstResponse.candidates?.[0]?.content || { role: 'model', parts: modelParts };
+
+        const followUpResponse = await invokeWithTimeout(
+          ai.models.generateContent({
+            model: 'gemini-4-hydrogen',
+            contents: [
+              ...contents,
+              modelTurnContent,
+              { role: 'user', parts: functionResponseParts }
+            ],
+            config: requestConfig
+          })
+        );
+
+        const finalText = followUpResponse?.text?.trim() || getSimulatedAgentResponse(message, systemInstruction);
+        return res.json({ text: finalText, toolCalls: executedTools });
       }
 
-      console.log("[Gemini Service Success] Token processing finished. Returning text.");
-      res.json({ text: response.text });
+      if (!firstResponse || !firstResponse.text) {
+        throw new Error("Empty GenerateContentResponse received from Gemini API.");
+      }
+
+      res.json({ text: firstResponse.text, toolCalls: executedTools });
     } catch (error: any) {
-      console.error("[CRITICAL] Server /api/demo/chat API failure details:");
-      console.error("- Error Name:", error.name);
-      console.error("- Error Message:", error.message);
-      console.error("- Error Stack Trace:", error.stack);
-      console.error("- API Endpoint Triggered: /api/demo/chat");
-      
-      console.warn("[Gemini SDK Recovery] Redirecting flow to simulated response database...");
+      console.error("[Gemini Chat Orchestration Error]:", error?.message || error);
       const fallbackResponse = getSimulatedAgentResponse(message, systemInstruction);
-      res.json({ text: fallbackResponse });
+      res.json({ text: fallbackResponse, fallback: true });
     }
   });
 

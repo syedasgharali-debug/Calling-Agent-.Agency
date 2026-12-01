@@ -22,13 +22,12 @@ export class GeminiService {
 
   // Backwards compatibility for Live connect if ever invoked
   async connectLive(systemInstruction: string, callbacks: LiveCallbacks, voiceName: string = 'Zephyr') {
-    console.warn("Live WebSocket connection called. Reverting to secure HTTPS endpoint.");
     setTimeout(() => {
       callbacks.onopen();
     }, 100);
     return {
-      sendRealtimeInput: (input: any) => {
-        console.log("Mock real-time input:", input);
+      sendRealtimeInput: (_input: any) => {
+        // Handled through secure HTTPS chat & TTS proxy endpoints
       },
       close: () => {
         callbacks.onclose();
@@ -41,7 +40,7 @@ export class GeminiService {
       const response = await fetch('/api/demo/chat', {
         method: 'POST',
         headers: this.getHeaders(),
-        body: JSON.stringify({ message, history, systemInstruction })
+        body: JSON.stringify({ message, history, systemInstruction, enableTools: true })
       });
       if (!response.ok) {
         throw new Error(`Server returned status ${response.status}`);
@@ -50,15 +49,33 @@ export class GeminiService {
       return data.text || "I'm sorry, I couldn't process that request right now.";
     } catch (error) {
       console.error("Gemini Proxy API Error:", error);
-      let localKey = '';
-      try {
-        localKey = localStorage.getItem('gemini_api_key') || '';
-      } catch (e) {}
-      
-      if (!localKey) {
-        return "I'm having trouble connecting to my central brain. If you are on a custom domain, please go to the Integrations tab and save your own Gemini API Key to enable instant client-side AI processing!";
-      }
-      return "I'm having trouble connecting to my central brain. Please check your connection!";
+      return "I'm having trouble connecting right now. Please try again in a moment.";
+    }
+  }
+
+  async postProcessCall(payload: {
+    callId: string;
+    workspaceId?: string;
+    agentId?: string;
+    agentName?: string;
+    caller?: string;
+    callee?: string;
+    direction?: 'inbound' | 'outbound';
+    duration?: string;
+    transcript?: string;
+    webhookUrl?: string;
+  }) {
+    try {
+      const response = await fetch('/api/calls/post-process', {
+        method: 'POST',
+        headers: this.getHeaders(),
+        body: JSON.stringify(payload)
+      });
+      if (!response.ok) return null;
+      return await response.json();
+    } catch (err) {
+      console.error("Post-call processing failed:", err);
+      return null;
     }
   }
 

@@ -628,7 +628,7 @@ export const initialDefaultState: KlarState = {
     googleClientId: 'klarsolution-workspace-auth.apps.googleusercontent.com',
     microsoftTenantId: '7f918231-smartgrid-entra-id-sec',
     samlEntityId: 'https://idp.smartgrid.ch/saml2/metadata',
-    geminiApiKey: process.env.GEMINI_API_KEY || 'AIzaSy_KLARSOLUTION_LIVE_OCR_KEY',
+    geminiApiKey: '',
     sapConnectorActive: true,
     abacusConnectorActive: true
   }

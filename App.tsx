@@ -567,7 +567,7 @@ When a customer speaks with a CallingAgent.agency voice assistant, structured pa
       case 'docs':
         return <DocsView theme={theme} />;
       case 'login':
-        return <LoginView onLogin={handleLogin} />;
+        return <LoginView onLogin={handleLogin} theme={theme} onNavigateHome={() => navigate('home')} />;
       case 'dashboard':
         return user ? (
           <DashboardView 
@@ -587,7 +587,7 @@ When a customer speaks with a CallingAgent.agency voice assistant, structured pa
             theme={theme}
             setTheme={setTheme}
           />
-        ) : <LoginView onLogin={handleLogin} />;
+        ) : <LoginView onLogin={handleLogin} theme={theme} onNavigateHome={() => navigate('home')} />;
       case 'privacy':
       case 'terms':
         return <LegalView type={currentView} theme={theme} />;
@@ -653,7 +653,7 @@ When a customer speaks with a CallingAgent.agency voice assistant, structured pa
           </AnimatePresence>
         </main>
         {currentView !== 'dashboard' && <Footer onNavigate={navigate} theme={theme} />}
-        <ChatWidget />
+        <ChatWidget theme={theme} />
       </div>
 
       <AnimatePresence>

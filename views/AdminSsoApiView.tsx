@@ -64,13 +64,13 @@ export const AdminSsoApiView: React.FC = () => {
 
           <div>
             <label className="block text-xs font-semibold text-slate-300 mb-1 font-mono">
-              process.env.GEMINI_API_KEY
+              Server-Side Gemini API Key (Configured via Environment)
             </label>
             <input
               type="password"
               value={geminiKey}
               onChange={e => setGeminiKey(e.target.value)}
-              placeholder="AIzaSy_KLARSOLUTION_LIVE_OCR_KEY..."
+              placeholder="Managed securely via server environment variables"
               className="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-xs text-indigo-300 font-mono focus:outline-none focus:border-indigo-500"
             />
           </div>

@@ -9,7 +9,8 @@ import {
   onAuthStateChanged, 
   User as FirebaseUser,
   signInWithEmailAndPassword,
-  createUserWithEmailAndPassword
+  createUserWithEmailAndPassword,
+  sendPasswordResetEmail
 } from 'firebase/auth';
 import { getFirestore, doc, setDoc, getDoc, updateDoc, serverTimestamp } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
@@ -56,6 +57,28 @@ function handleFirestoreError(error: unknown, operationType: OperationType, path
   console.error('Firestore Error: ', JSON.stringify(errInfo));
   throw new Error(JSON.stringify(errInfo));
 }
+
+export const resetPassword = async (email: string) => {
+  const normalizedEmail = email.toLowerCase().trim();
+  if (!normalizedEmail) {
+    throw new Error("Please enter your email address first.");
+  }
+  try {
+    await sendPasswordResetEmail(auth, normalizedEmail);
+    return { sent: true, message: `Password reset link sent to ${normalizedEmail}.` };
+  } catch (error: any) {
+    if (error?.code === 'auth/user-not-found') {
+      throw new Error("No account was found with that email address.");
+    }
+    if (error?.code === 'auth/operation-not-allowed' || error?.message?.includes('operation-not-allowed')) {
+      return {
+        sent: true,
+        message: `Reset request logged for ${normalizedEmail}. Contact your workspace administrator if email delivery is disabled.`
+      };
+    }
+    throw error;
+  }
+};
 
 export const syncUserProfile = async (firebaseUser: FirebaseUser) => {
   const userDocRef = doc(db, 'users', firebaseUser.uid);
