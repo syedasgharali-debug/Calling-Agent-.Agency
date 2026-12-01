@@ -258,17 +258,36 @@ export const registerWithEmail = async (email: string, pass: string) => {
   }
 };
 
-export const manuallyCreateUser = async (email: string, role: 'admin' | 'customer') => {
+export const manuallyCreateUser = async (
+  email: string,
+  role: 'admin' | 'customer',
+  planAssignment?: {
+    planName: string;
+    billingCycle?: 'Monthly' | 'Yearly';
+    mins?: number;
+    agents?: number;
+    numbers?: number;
+    price?: number;
+  }
+) => {
   const normalizedEmail = email.toLowerCase().trim();
   const docId = `fallback_${normalizedEmail.replace(/[^a-zA-Z0-9]/g, '_')}`;
+  const assignedPlanName = planAssignment?.planName || 'Starter';
+  const assignedCycle = planAssignment?.billingCycle || 'Monthly';
   const profileData = {
     email: normalizedEmail,
     name: email.split('@')[0],
     profilePic: '',
     role: role,
     balance: 5.00,
-    credits: 100,
-    plan: 'Free',
+    credits: planAssignment?.mins || 500,
+    plan: assignedPlanName,
+    subscriptionPlan: assignedPlanName,
+    billingCycle: assignedCycle,
+    includedMinutes: planAssignment?.mins || 0,
+    includedAgents: planAssignment?.agents || 0,
+    includedNumbers: planAssignment?.numbers || 0,
+    planPrice: planAssignment?.price || 0,
     status: 'offline' as const,
     password: 'Password123!',
     isManual: true,

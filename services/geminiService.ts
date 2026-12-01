@@ -148,7 +148,13 @@ export class GeminiService {
     throw new Error("Failed to fetch page content through both backend and client CORS proxies.");
   }
 
-  async generateSpeech(text: string, voiceName: string = 'Kore') {
+  private speechCache = new Map<string, string>();
+
+  async generateSpeech(text: string, voiceName: string = 'Zephyr') {
+    const cacheKey = `${voiceName}:${text.trim()}`;
+    const cached = this.speechCache.get(cacheKey);
+    if (cached) return cached;
+
     try {
       let elevenlabsKey = '';
       try {
@@ -164,7 +170,14 @@ export class GeminiService {
       });
       const data = await response.json();
       if (data.audio) {
-        return `data:audio/wav;base64,${data.audio}`;
+        const mimeType = data.mimeType || 'audio/wav';
+        const dataUrl = `data:${mimeType};base64,${data.audio}`;
+        if (this.speechCache.size >= 40) {
+          const oldest = this.speechCache.keys().next().value;
+          if (oldest) this.speechCache.delete(oldest);
+        }
+        this.speechCache.set(cacheKey, dataUrl);
+        return dataUrl;
       }
       return null;
     } catch (error) {

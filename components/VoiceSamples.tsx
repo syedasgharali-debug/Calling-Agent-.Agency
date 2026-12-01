@@ -36,7 +36,7 @@ const samples: Sample[] = [
     greeting: "Hello! I would love to help you schedule a walkthrough. We have an open slot this Saturday at 2:00 PM for that gorgeous downtown loft. Would that time work well for your schedule?",
     prompt: "You are Sarah, an elite property consultant for CallingAgent Loft Realty. A potential client is calling to book a viewing for a downtown loft listed at $1.2M. Be professional, sophisticated, and warm. Ask for their preferred viewing slot and contact details. Greet the caller naturally, prioritizing helpful scheduling.",
     icon: Building2,
-    voiceName: 'Aoede',
+    voiceName: 'Zephyr',
     suggestions: [
       "Can I view it this Saturday?",
       "What is the listing price?",
@@ -44,7 +44,7 @@ const samples: Sample[] = [
     ],
     voiceSettings: {
       provider: 'Gemini',
-      voiceId: 'Aoede',
+      voiceId: 'Zephyr',
       speakingStyle: 'Professional & Elegant',
       speed: 0.95,
       stability: 0.8,
@@ -128,15 +128,15 @@ const samples: Sample[] = [
     greeting: "Hi there! Thank you for calling customer support. I understand you have a question regarding your latest Pro subscription invoice. Let me take a look at your account statement and get this squared away for you.",
     prompt: "You are Chloe from CallingAgent SaaS Support. You are helping a customer with a billing inquiry regarding their 'Pro' plan subscription. Be exceptionally patient, warm, and helpful. Offer a retention discount instead of direct cancellation if appropriate.",
     icon: Headset,
-    voiceName: 'Aoede',
+    voiceName: 'Zephyr',
     suggestions: [
-      "Why did you charge me $49?",
+      "Why did you charge me $149?",
       "I want to cancel my Pro subscription",
       "Can you send me my invoice?"
     ],
     voiceSettings: {
       provider: 'Gemini',
-      voiceId: 'Aoede',
+      voiceId: 'Zephyr',
       speakingStyle: 'Helpful & Patient',
       speed: 0.95,
       stability: 0.8,
@@ -257,8 +257,8 @@ const VoiceSamples: React.FC<VoiceSamplesProps> = ({ theme = 'dark' }) => {
           
           // Tailored keywords for each specific agent to find the absolute most realistic natural voice
           let voiceKeywords: string[] = [];
-          if (nameLower === 'aoede' || nameLower === 'sarah') {
-            // Sarah (Real Estate) & Chloe (Support): Crisp, elegant, professional US female
+          if (nameLower === 'aoede' || nameLower === 'zephyr' || nameLower === 'sarah') {
+            // Sarah (Real Estate) & Chloe (Support): Crisp, warm, natural US female
             voiceKeywords = ['natural', 'google us english', 'aria', 'jenny', 'samantha', 'female'];
           } else if (nameLower === 'fenrir' || nameLower === 'david') {
             // David (Healthcare): Warm, empathetic, calm US male
@@ -340,7 +340,7 @@ const VoiceSamples: React.FC<VoiceSamplesProps> = ({ theme = 'dark' }) => {
     });
   };
 
-  // Speaks using high-fidelity prebuilt AI voice models
+  // Speaks using high-fidelity Gemini 3.8 human-toned voice models
   const speakAgentResponse = async (text: string, voiceName: string) => {
     cleanupAudio();
     const currentToken = playTokenRef.current;
@@ -354,7 +354,16 @@ const VoiceSamples: React.FC<VoiceSamplesProps> = ({ theme = 'dark' }) => {
         activeAudioRef.current = audio;
         if (playTokenRef.current !== currentToken) return;
 
+        audio.onplaying = () => {
+          if (playTokenRef.current === currentToken) {
+            setIsTTSLoading(false);
+          }
+        };
+
         await audio.play();
+        if (playTokenRef.current === currentToken) {
+          setIsTTSLoading(false);
+        }
         return new Promise<void>((resolve) => {
           audio.onended = () => resolve();
           audio.onerror = () => {
@@ -367,12 +376,14 @@ const VoiceSamples: React.FC<VoiceSamplesProps> = ({ theme = 'dark' }) => {
         });
       } else {
         if (playTokenRef.current === currentToken) {
+          setIsTTSLoading(false);
           await speakWithBrowserFallback(text, voiceName);
         }
       }
     } catch (e) {
       console.warn("High-fidelity TTS generated error, falling back to Web Speech API", e);
       if (playTokenRef.current === currentToken) {
+        setIsTTSLoading(false);
         await speakWithBrowserFallback(text, voiceName);
       }
     }

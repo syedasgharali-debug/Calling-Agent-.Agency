@@ -12,38 +12,46 @@ interface PricingProps {
 const Pricing: React.FC<PricingProps> = ({ onNavigate, plans, theme = 'dark' }) => {
   const [isYearly, setIsYearly] = useState(false);
   
-  // Custom Enterprise Plan Builder State
-  const [entMinutes, setEntMinutes] = useState(50000);
-  const [entAgents, setEntAgents] = useState(25);
-  const [entNumbers, setEntNumbers] = useState(8);
-  const [hasDedicatedSLA, setHasDedicatedSLA] = useState(true);
+  // Custom Enterprise Plan Builder State (starts right at 6,000 minutes and scales up)
+  const [entMinutes, setEntMinutes] = useState(6000);
+  const [entAgents, setEntAgents] = useState(20);
+  const [entNumbers, setEntNumbers] = useState(10);
+  const [hasDedicatedSLA, setHasDedicatedSLA] = useState(false);
   const [useOwnApiKeys, setUseOwnApiKeys] = useState(false);
 
-  // Dynamic calculations for customizable Enterprise plan
+  // Dynamic calculations for customizable Enterprise plan starting at 6,000 minutes ($249 baseline)
   const calculateEnterpriseMonthly = () => {
-    let baseFee = 250;
-    const ratePerMin = useOwnApiKeys 
-      ? 0.04 
-      : entMinutes < 50000 ? 0.18 : entMinutes < 150000 ? 0.14 : entMinutes < 500000 ? 0.11 : 0.08;
-      
-    const minsCost = entMinutes * ratePerMin;
-    const numbersCost = entNumbers * 2.00; 
-    const agentsCost = entAgents * 5.00; 
+    const effectiveMinutes = Math.max(6000, entMinutes);
+    const ratePerMin = useOwnApiKeys
+      ? 0.025
+      : effectiveMinutes <= 25000
+        ? 0.0415
+        : effectiveMinutes <= 100000
+          ? 0.036
+          : effectiveMinutes <= 500000
+            ? 0.030
+            : 0.024;
+
+    const minsCost = effectiveMinutes === 6000 && !useOwnApiKeys
+      ? 249
+      : effectiveMinutes * ratePerMin;
+    const extraAgentsCost = Math.max(0, entAgents - 20) * 4.00;
+    const extraNumbersCost = Math.max(0, entNumbers - 10) * 2.00;
     const slaCost = hasDedicatedSLA ? 150 : 0;
-    
-    let total = baseFee + minsCost + numbersCost + agentsCost + slaCost;
+
+    let total = minsCost + extraAgentsCost + extraNumbersCost + slaCost;
     if (isYearly) {
-      total = total * 0.80; 
+      total = total * 0.80;
     }
     return Math.round(total);
   };
 
   const getEnterpriseOverageRate = () => {
     if (useOwnApiKeys) return "Your Provider Wholesale Rate";
-    if (entMinutes < 50000) return "$0.19/min";
-    if (entMinutes < 150000) return "$0.15/min";
-    if (entMinutes < 500000) return "$0.11/min";
-    return "$0.08/min";
+    if (entMinutes <= 25000) return "$0.042/min";
+    if (entMinutes <= 100000) return "$0.036/min";
+    if (entMinutes <= 500000) return "$0.030/min";
+    return "$0.024/min";
   };
 
   // Stack Comparison Data
@@ -336,22 +344,38 @@ const Pricing: React.FC<PricingProps> = ({ onNavigate, plans, theme = 'dark' }) 
             <div className="space-y-3">
               <div className={`flex justify-between items-center text-xs font-black uppercase tracking-wider ${theme === 'dark' ? 'text-slate-300' : 'text-slate-700'}`}>
                 <span>Monthly Dialogue Minutes</span>
-                <span className="font-mono text-indigo-400 font-black">{entMinutes.toLocaleString()}</span>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="number"
+                    min="6000"
+                    max="1000000"
+                    step="1000"
+                    value={entMinutes}
+                    onChange={(e) => {
+                      const val = Number(e.target.value);
+                      setEntMinutes(isNaN(val) ? 6000 : Math.min(1000000, Math.max(6000, val)));
+                    }}
+                    className={`w-28 text-right px-2.5 py-1 rounded-lg border font-mono text-xs font-black text-indigo-400 focus:outline-none focus:border-indigo-500 ${
+                      theme === 'dark' ? 'bg-slate-950 border-white/10' : 'bg-white border-slate-200'
+                    }`}
+                  />
+                  <span className="font-mono text-[10px] text-slate-500">mins</span>
+                </div>
               </div>
               <input 
                 type="range" 
-                min="5000" 
+                min="6000" 
                 max="1000000" 
-                step="5000"
-                value={entMinutes}
+                step="1000"
+                value={Math.max(6000, entMinutes)}
                 onChange={(e) => setEntMinutes(Number(e.target.value))}
                 className={`w-full h-2 rounded-lg appearance-none cursor-pointer accent-indigo-500 focus:outline-none ${
                   theme === 'dark' ? 'bg-slate-800' : 'bg-slate-200'
                 }`}
               />
               <div className="flex justify-between text-[8px] text-slate-500 font-black uppercase tracking-widest font-mono">
-                <span>5k Mins</span>
-                <span>1 Million Mins</span>
+                <span>6,000 Mins</span>
+                <span>1,000,000 Mins</span>
               </div>
             </div>
 

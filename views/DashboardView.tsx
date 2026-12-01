@@ -417,7 +417,9 @@ const DashboardView: React.FC<DashboardViewProps> = ({
   const [showAddUserModal, setShowAddUserModal] = useState(false);
   const [showPlanModal, setShowPlanModal] = useState(false);
   const [editingPlan, setEditingPlan] = useState<Plan | null>(null);
-  const [planMinutes, setPlanMinutes] = useState(0);
+  const [planMinutes, setPlanMinutes] = useState(500);
+  const [planPrice, setPlanPrice] = useState('49');
+  const [planYearlyPrice, setPlanYearlyPrice] = useState('470');
   const [showCouponModal, setShowCouponModal] = useState(false);
   const [editingCoupon, setEditingCoupon] = useState<Coupon | null>(null);
   const [showBlogModal, setShowBlogModal] = useState(false);
@@ -436,6 +438,8 @@ const DashboardView: React.FC<DashboardViewProps> = ({
   const [ticketReply, setTicketReply] = useState('');
   const [newUserEmail, setNewUserEmail] = useState('');
   const [newUserRole, setNewUserRole] = useState<'customer' | 'admin'>('customer');
+  const [newUserPlan, setNewUserPlan] = useState<string>('Starter');
+  const [newUserBillingCycle, setNewUserBillingCycle] = useState<'Monthly' | 'Yearly'>('Monthly');
   const [isAddingUser, setIsAddingUser] = useState(false);
   const [showSettingsDropdown, setShowSettingsDropdown] = useState(false);
   const [customPhoneNumber, setCustomPhoneNumber] = useState('');
@@ -643,7 +647,7 @@ const DashboardView: React.FC<DashboardViewProps> = ({
     }
   ]);
   const [showEnterpriseModal, setShowEnterpriseModal] = useState(false);
-  const [newEnterpriseRequest, setNewEnterpriseRequest] = useState({ companyName: '', monthlyVolume: '50,000 - 250,000', needs: '', requestedMinutes: 50000 });
+  const [newEnterpriseRequest, setNewEnterpriseRequest] = useState({ companyName: '', monthlyVolume: '6,000 mins', needs: '', requestedMinutes: 6000 });
   const [selectedEnterpriseRequest, setSelectedEnterpriseRequest] = useState<EnterpriseRequest | null>(null);
   const [enterpriseResponse, setEnterpriseResponse] = useState('');
 
@@ -1008,25 +1012,31 @@ If a client is highly demanding or looking for properties not publicly listed:
 
   useEffect(() => {
     if (showPlanModal) {
-      setPlanMinutes(editingPlan?.mins || 0);
+      if (editingPlan) {
+        setPlanMinutes(editingPlan.mins);
+        setPlanPrice(String(editingPlan.price));
+        setPlanYearlyPrice(String(editingPlan.yearlyPrice));
+      } else {
+        setPlanMinutes(500);
+        setPlanPrice('49');
+        setPlanYearlyPrice('470');
+      }
     }
   }, [showPlanModal, editingPlan]);
 
-  const calculatePrice = (mins: number) => (mins * 0.45).toFixed(2);
-  const calculateYearlyPrice = (mins: number) => (mins * 0.45 * 12 * 0.8).toFixed(2); // 20% discount
-
-  // Enterprise rates based on requested minutes
+  // Enterprise rates based on requested minutes (starting from 6,000 mins above Business)
   const getEnterpriseRate = (mins: number) => {
-    if (mins < 10000) return 0.12;
-    if (mins < 50000) return 0.10;
-    if (mins < 100000) return 0.08;
-    if (mins < 250000) return 0.06;
-    return 0.05;
+    if (mins <= 25000) return 0.0415;
+    if (mins <= 100000) return 0.036;
+    if (mins <= 500000) return 0.030;
+    return 0.024;
   };
 
   const calculateEnterpriseCost = (mins: number) => {
-    const rate = getEnterpriseRate(mins);
-    return mins * rate;
+    const effectiveMins = Math.max(6000, mins);
+    if (effectiveMins === 6000) return 249;
+    const rate = getEnterpriseRate(effectiveMins);
+    return Math.round(effectiveMins * rate);
   };
 
   // Profile State
@@ -1656,13 +1666,26 @@ If a client is highly demanding or looking for properties not publicly listed:
   const handleAddUser = async () => {
     if (!newUserEmail) return;
     setIsAddingUser(true);
+    const matchedPlan = plans.find(p => p.name === newUserPlan);
+    const assignedPlanName = newUserPlan === 'Free' ? 'Free' : (matchedPlan?.name || newUserPlan || 'Starter');
+    const assignedPrice = matchedPlan
+      ? (newUserBillingCycle === 'Yearly' ? matchedPlan.yearlyPrice : matchedPlan.price)
+      : 0;
+    const planAssignment = {
+      planName: assignedPlanName,
+      billingCycle: newUserBillingCycle,
+      mins: matchedPlan?.mins || 0,
+      agents: matchedPlan?.agents || 0,
+      numbers: matchedPlan?.numbers || 0,
+      price: assignedPrice
+    };
+
     try {
-      const newUser = await manuallyCreateUser(newUserEmail, newUserRole);
+      const newUser = await manuallyCreateUser(newUserEmail, newUserRole, planAssignment);
       if (newUser) {
         setAllUsers([newUser, ...allUsers]);
-        triggerToast(`User ${newUserEmail} registered successfully!`, 'success');
+        triggerToast(`User ${newUserEmail} added with ${assignedPlanName} (${newUserBillingCycle}) plan!`, 'success');
       } else {
-        // Fallback robust custom object addition to ensure full UX completeness
         const customId = `manual_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
         const fallbackUser = {
           id: customId,
@@ -1671,17 +1694,26 @@ If a client is highly demanding or looking for properties not publicly listed:
           profilePic: '',
           role: newUserRole,
           balance: 0,
-          credits: 0,
+          credits: planAssignment.mins,
+          plan: assignedPlanName,
+          subscriptionPlan: assignedPlanName,
+          billingCycle: newUserBillingCycle,
+          includedMinutes: planAssignment.mins,
+          includedAgents: planAssignment.agents,
+          includedNumbers: planAssignment.numbers,
+          planPrice: assignedPrice,
           createdAt: { seconds: Math.floor(Date.now() / 1000) },
           lastLogin: { seconds: Math.floor(Date.now() / 1000) },
           status: 'offline' as const,
           isManual: true
         };
         setAllUsers([fallbackUser, ...allUsers]);
-        triggerToast(`User ${newUserEmail} configured successfully!`, 'success');
+        triggerToast(`User ${newUserEmail} added with ${assignedPlanName} plan!`, 'success');
       }
       setShowAddUserModal(false);
       setNewUserEmail('');
+      setNewUserPlan(plans.find(p => !p.hidden)?.name || 'Starter');
+      setNewUserBillingCycle('Monthly');
     } catch (error) {
       console.error("Manual user creation fallback execution:", error);
       const customId = `manual_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
@@ -1692,19 +1724,50 @@ If a client is highly demanding or looking for properties not publicly listed:
         profilePic: '',
         role: newUserRole,
         balance: 0,
-        credits: 0,
+        credits: planAssignment.mins,
+        plan: assignedPlanName,
+        subscriptionPlan: assignedPlanName,
+        billingCycle: newUserBillingCycle,
+        includedMinutes: planAssignment.mins,
+        includedAgents: planAssignment.agents,
+        includedNumbers: planAssignment.numbers,
+        planPrice: assignedPrice,
         createdAt: { seconds: Math.floor(Date.now() / 1000) },
         lastLogin: { seconds: Math.floor(Date.now() / 1000) },
         status: 'offline' as const,
         isManual: true
       };
       setAllUsers([fallbackUser, ...allUsers]);
-      triggerToast(`User ${newUserEmail} configured successfully in admin panel!`, 'success');
+      triggerToast(`User ${newUserEmail} configured with ${assignedPlanName} plan in admin panel!`, 'success');
       setShowAddUserModal(false);
       setNewUserEmail('');
+      setNewUserPlan(plans.find(p => !p.hidden)?.name || 'Starter');
+      setNewUserBillingCycle('Monthly');
     } finally {
       setIsAddingUser(false);
     }
+  };
+
+  const handleAssignUserPlan = async (targetUser: any, planName: string) => {
+    const matchedPlan = plans.find(p => p.name === planName);
+    const updates = {
+      plan: planName,
+      subscriptionPlan: planName,
+      includedMinutes: matchedPlan?.mins || 0,
+      includedAgents: matchedPlan?.agents || 0,
+      includedNumbers: matchedPlan?.numbers || 0,
+      planPrice: matchedPlan?.price || 0,
+      credits: matchedPlan ? Math.max(targetUser.credits || 0, matchedPlan.mins) : (targetUser.credits || 0)
+    };
+    setAllUsers(prev => prev.map(u => u.id === targetUser.id ? { ...u, ...updates } : u));
+    try {
+      const { doc, setDoc } = await import('firebase/firestore');
+      const { db } = await import('../services/firebaseService');
+      await setDoc(doc(db, 'users', targetUser.id), updates, { merge: true });
+    } catch (err) {
+      console.warn("Could not persist user plan update to Firestore:", err);
+    }
+    triggerToast(`Assigned ${planName} plan to ${targetUser.email}`, 'success');
   };
 
   const formatDate = (val: any) => {
@@ -6732,12 +6795,15 @@ Provide ONLY the single crisp sentence. Do not include any quotes, markdown, or 
                         {u.email[0].toUpperCase()}
                       </div>
                       <div>
-                        <div className="flex items-center space-x-3 mb-1">
+                        <div className="flex items-center flex-wrap gap-2 mb-1">
                           <h4 className={`text-lg font-black ${theme === 'dark' ? 'text-white' : 'text-slate-900'}`}>{u.email}</h4>
                           <span className={`px-2 py-0.5 rounded-md text-[9px] font-black uppercase tracking-widest ${
                             u.role === 'admin' ? 'bg-purple-500/10 text-purple-400' : 'bg-blue-500/10 text-blue-400'
                           }`}>
                             {u.role}
+                          </span>
+                          <span className="px-2.5 py-0.5 rounded-md text-[9px] font-black uppercase tracking-widest bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+                            {u.plan || u.subscriptionPlan || 'Free'}{u.billingCycle ? ` · ${u.billingCycle}` : ''}
                           </span>
                         </div>
                         <div className="flex items-center space-x-4 text-xs font-bold text-slate-500">
@@ -6768,7 +6834,24 @@ Provide ONLY the single crisp sentence. Do not include any quotes, markdown, or 
                     </div>
                     
                         <div className="flex items-center space-x-3">
-                          <div className="text-right mr-6">
+                          <div className="mr-2">
+                            <label className="block text-[9px] font-black text-slate-500 uppercase tracking-widest mb-1">Assign Plan</label>
+                            <select
+                              value={u.plan || u.subscriptionPlan || 'Free'}
+                              onChange={(e) => handleAssignUserPlan(u, e.target.value)}
+                              className={`px-3 py-2 rounded-xl text-xs font-black border focus:outline-none focus:border-emerald-500 cursor-pointer ${
+                                theme === 'dark' ? 'bg-slate-950 border-white/10 text-white' : 'bg-slate-50 border-slate-200 text-slate-900'
+                              }`}
+                            >
+                              <option value="Free">Free / Trial</option>
+                              {plans.filter(p => !p.hidden).map(p => (
+                                <option key={p.id || p.name} value={p.name}>
+                                  {p.name} (${p.price}/mo)
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          <div className="text-right mr-4">
                             <p className="text-[10px] font-black text-slate-500 uppercase tracking-widest mb-0.5">Balance</p>
                             <p className={`text-xl font-black ${theme === 'dark' ? 'text-white' : 'text-slate-900'}`}>${(u.balance || 0).toFixed(2)}</p>
                           </div>
@@ -7217,7 +7300,7 @@ Provide ONLY the single crisp sentence. Do not include any quotes, markdown, or 
 
                     <div className={`pt-6 border-t ${theme === 'dark' ? 'border-white/5' : 'border-slate-100'}`}>
                       <p className="text-[10px] font-black text-slate-500 uppercase tracking-widest mb-3">Key Features</p>
-                      <div className="flex flex-wrap gap-2">
+                      <div className="flex flex-wrap gap-2 mb-5">
                         {plan.features.slice(0, 3).map((f, i) => (
                           <span key={i} className={`px-2 py-1 rounded-md text-[9px] font-bold ${
                             theme === 'dark' ? 'bg-white/5 text-slate-400' : 'bg-slate-100 text-slate-500'
@@ -7231,6 +7314,16 @@ Provide ONLY the single crisp sentence. Do not include any quotes, markdown, or 
                           </span>
                         )}
                       </div>
+                      <button
+                        onClick={() => {
+                          setEditingPlan(plan);
+                          setShowPlanModal(true);
+                        }}
+                        className="w-full py-3 rounded-xl bg-emerald-600/15 hover:bg-emerald-600 text-emerald-400 hover:text-white border border-emerald-500/25 font-black text-xs uppercase tracking-widest transition-all flex items-center justify-center gap-2 cursor-pointer"
+                      >
+                        <Edit3 className="w-3.5 h-3.5" />
+                        <span>Edit Pricing & Limits</span>
+                      </button>
                     </div>
                   </div>
                 ))}
@@ -12854,7 +12947,7 @@ Return ONLY the fully updated script. Do not include any notes, intros, or markd
                   <select 
                     value={newUserRole}
                     onChange={(e) => setNewUserRole(e.target.value as any)}
-                    className={`w-full border rounded-2xl px-6 py-4 focus:outline-none focus:border-indigo-500 transition-all font-bold appearance-none ${
+                    className={`w-full border rounded-2xl px-6 py-4 focus:outline-none focus:border-indigo-500 transition-all font-bold appearance-none cursor-pointer ${
                       theme === 'dark' ? 'bg-slate-950 border-white/10 text-white' : 'bg-slate-50 border-slate-200 text-slate-900'
                     }`}
                   >
@@ -12862,6 +12955,73 @@ Return ONLY the fully updated script. Do not include any notes, intros, or markd
                     <option value="admin">Admin</option>
                   </select>
                 </div>
+                <div>
+                  <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest mb-2 ml-1">Assign Subscription Plan</label>
+                  <select
+                    value={newUserPlan}
+                    onChange={(e) => setNewUserPlan(e.target.value)}
+                    className={`w-full border rounded-2xl px-6 py-4 focus:outline-none focus:border-indigo-500 transition-all font-bold appearance-none cursor-pointer ${
+                      theme === 'dark' ? 'bg-slate-950 border-white/10 text-white' : 'bg-slate-50 border-slate-200 text-slate-900'
+                    }`}
+                  >
+                    {plans.filter(p => !p.hidden).map((p) => (
+                      <option key={p.id || p.name} value={p.name}>
+                        {p.name} — ${p.price}/mo (${p.yearlyPrice}/yr · {p.mins.toLocaleString()} mins)
+                      </option>
+                    ))}
+                    <option value="Free">Free / Trial Only</option>
+                  </select>
+                </div>
+                {newUserPlan !== 'Free' && (() => {
+                  const selectedPlanDetails = plans.find(p => p.name === newUserPlan);
+                  return (
+                    <div className={`p-4 rounded-2xl border space-y-3 ${
+                      theme === 'dark' ? 'bg-slate-950/70 border-white/10' : 'bg-slate-50 border-slate-200'
+                    }`}>
+                      <div className="flex items-center justify-between">
+                        <span className="text-[10px] font-black text-slate-500 uppercase tracking-widest">Billing Cycle</span>
+                        <div className="inline-flex rounded-xl p-1 bg-slate-900/60 border border-white/10">
+                          <button
+                            type="button"
+                            onClick={() => setNewUserBillingCycle('Monthly')}
+                            className={`px-3 py-1 rounded-lg text-[10px] font-black uppercase tracking-wider transition-all cursor-pointer ${
+                              newUserBillingCycle === 'Monthly' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-white'
+                            }`}
+                          >
+                            Monthly
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setNewUserBillingCycle('Yearly')}
+                            className={`px-3 py-1 rounded-lg text-[10px] font-black uppercase tracking-wider transition-all cursor-pointer ${
+                              newUserBillingCycle === 'Yearly' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-white'
+                            }`}
+                          >
+                            Yearly (-20%)
+                          </button>
+                        </div>
+                      </div>
+                      {selectedPlanDetails && (
+                        <div className="grid grid-cols-3 gap-2 pt-2 border-t border-white/5 text-center">
+                          <div>
+                            <div className="text-[9px] font-black uppercase text-slate-500">Rate</div>
+                            <div className="text-xs font-black text-emerald-400">
+                              ${newUserBillingCycle === 'Yearly' ? selectedPlanDetails.yearlyPrice : selectedPlanDetails.price}/{newUserBillingCycle === 'Yearly' ? 'yr' : 'mo'}
+                            </div>
+                          </div>
+                          <div>
+                            <div className="text-[9px] font-black uppercase text-slate-500">Minutes</div>
+                            <div className={`text-xs font-black ${theme === 'dark' ? 'text-white' : 'text-slate-900'}`}>{selectedPlanDetails.mins.toLocaleString()}</div>
+                          </div>
+                          <div>
+                            <div className="text-[9px] font-black uppercase text-slate-500">Agents / Lines</div>
+                            <div className={`text-xs font-black ${theme === 'dark' ? 'text-white' : 'text-slate-900'}`}>{selectedPlanDetails.agents} / {selectedPlanDetails.numbers}</div>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
                 <div className="flex space-x-4 pt-4">
                   <button 
                     onClick={() => setShowAddUserModal(false)}
@@ -14403,8 +14563,8 @@ Return ONLY the fully updated script. Do not include any notes, intros, or markd
                   };
                   setEnterpriseRequests([request, ...enterpriseRequests]);
                   setShowEnterpriseModal(false);
-                  setNewEnterpriseRequest({ companyName: '', monthlyVolume: '50,000 - 250,000', needs: '', requestedMinutes: 50000 });
-                  alert("Your custom enterprise request has been successfully created! Outbound capacity pipelines have been calculated. Let's arrange a dedicated bridge meeting.");
+                  setNewEnterpriseRequest({ companyName: '', monthlyVolume: '6,000 mins', needs: '', requestedMinutes: 6000 });
+                  triggerToast("Custom enterprise request submitted successfully!", "success");
                 }} className="space-y-6">
                   <div>
                     <label className={`block text-[10px] font-black uppercase tracking-widest mb-1 ml-1 ${theme === 'dark' ? 'text-slate-500' : 'text-slate-400'}`}>Company Name</label>
@@ -14422,15 +14582,15 @@ Return ONLY the fully updated script. Do not include any notes, intros, or markd
                   <div>
                     <div className="flex justify-between items-center mb-1 ml-1">
                       <label className={`block text-[10px] font-black uppercase tracking-widest ${theme === 'dark' ? 'text-slate-500' : 'text-slate-400'}`}>Requested Monthly Minutes</label>
-                      <span className="text-xs font-mono text-indigo-400 font-extrabold">Step: 5,000 mins</span>
+                      <span className="text-xs font-mono text-indigo-400 font-extrabold">Starts at 6,000 mins</span>
                     </div>
                     <div className="flex gap-4 items-center">
                       <input 
                         type="range"
-                        min="5000"
-                        max="50000"
-                        step="5000"
-                        value={newEnterpriseRequest.requestedMinutes > 50000 ? 50000 : newEnterpriseRequest.requestedMinutes}
+                        min="6000"
+                        max="500000"
+                        step="1000"
+                        value={Math.max(6000, Math.min(500000, newEnterpriseRequest.requestedMinutes || 6000))}
                         onChange={(e) => {
                           const val = parseInt(e.target.value);
                           setNewEnterpriseRequest({
@@ -14443,12 +14603,13 @@ Return ONLY the fully updated script. Do not include any notes, intros, or markd
                       />
                       <input 
                         type="number"
-                        min="1000"
+                        min="6000"
                         max="10000000"
                         step="1000"
                         value={newEnterpriseRequest.requestedMinutes}
                         onChange={(e) => {
-                          const val = parseInt(e.target.value) || 0;
+                          const parsed = parseInt(e.target.value);
+                          const val = isNaN(parsed) ? 6000 : Math.max(6000, parsed);
                           setNewEnterpriseRequest({
                             ...newEnterpriseRequest, 
                             requestedMinutes: val,
@@ -14774,28 +14935,35 @@ Return ONLY the fully updated script. Do not include any notes, intros, or markd
                 <form onSubmit={(e) => {
                   e.preventDefault();
                   const formData = new FormData(e.currentTarget);
-                  const planName = formData.get('name') as string;
+                  const planName = (formData.get('name') as string).trim();
+                  const finalPrice = Math.max(0, Number(planPrice) || 0);
+                  const finalYearlyPrice = Math.max(0, Number(planYearlyPrice) || 0);
                   const newPlan: Plan = {
                     id: editingPlan?.id || planName.toLowerCase().replace(/\s+/g, '-'),
                     name: planName,
-                    price: Number(formData.get('price')),
-                    yearlyPrice: Number(formData.get('yearlyPrice')),
-                    mins: Number(formData.get('mins')),
-                    agents: Number(formData.get('agents')),
-                    numbers: Number(formData.get('numbers')),
-                    features: (formData.get('features') as string).split(',').map(f => f.trim()),
-                    color: formData.get('color') as string || 'from-indigo-600 to-purple-600',
-                    recommended: editingPlan?.recommended
+                    price: finalPrice,
+                    yearlyPrice: finalYearlyPrice,
+                    mins: Number(planMinutes) || 0,
+                    agents: Number(formData.get('agents')) || 1,
+                    numbers: Number(formData.get('numbers')) || 1,
+                    features: (formData.get('features') as string).split(',').map(f => f.trim()).filter(Boolean),
+                    color: (formData.get('color') as string) || editingPlan?.color || 'from-indigo-600 to-purple-600',
+                    recommended: editingPlan?.recommended,
+                    trialDays: editingPlan?.trialDays ?? 7,
+                    trialDescription: editingPlan?.trialDescription ?? '7-Day Free Trial',
+                    hidden: editingPlan?.hidden
                   };
 
                   if (editingPlan) {
-                    setPlans(plans.map(p => p.name === editingPlan.name ? newPlan : p));
+                    setPlans(plans.map(p => (p.id && editingPlan.id ? p.id === editingPlan.id : p.name === editingPlan.name) ? newPlan : p));
+                    triggerToast(`${planName} pricing updated to $${finalPrice}/mo ($${finalYearlyPrice}/yr)!`, 'success');
                   } else {
                     setPlans([...plans, newPlan]);
+                    triggerToast(`${planName} plan created at $${finalPrice}/mo!`, 'success');
                   }
                   setShowPlanModal(false);
                 }} className="space-y-6">
-                  <div className="grid grid-cols-2 gap-6">
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                     <div>
                       <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest mb-2 ml-1">Plan Name</label>
                       <input name="name" defaultValue={editingPlan?.name} required className={`w-full border rounded-2xl px-6 py-4 focus:outline-none focus:border-emerald-500 transition-all font-bold ${
@@ -14808,23 +14976,51 @@ Return ONLY the fully updated script. Do not include any notes, intros, or markd
                         <input 
                           name="price" 
                           type="number" 
-                          value={calculatePrice(planMinutes)} 
-                          readOnly
-                          className={`w-full border rounded-2xl px-6 py-4 focus:outline-none transition-all font-bold opacity-70 cursor-not-allowed ${
+                          min="0"
+                          step="1"
+                          required
+                          value={planPrice}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setPlanPrice(val);
+                            const num = Number(val);
+                            if (!isNaN(num) && num >= 0) {
+                              setPlanYearlyPrice(String(Math.round(num * 12 * 0.8)));
+                            }
+                          }}
+                          className={`w-full border rounded-2xl px-5 py-4 focus:outline-none focus:border-emerald-500 transition-all font-bold ${
                             theme === 'dark' ? 'bg-slate-950 border-white/10 text-white' : 'bg-slate-50 border-slate-200 text-slate-900'
                           }`} 
+                          placeholder="e.g. 49"
                         />
                       </div>
                       <div>
-                        <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest mb-2 ml-1">Yearly ($)</label>
+                        <div className="flex items-center justify-between mb-2 ml-1">
+                          <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest">Yearly ($)</label>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const num = Number(planPrice) || 0;
+                              setPlanYearlyPrice(String(Math.round(num * 12 * 0.8)));
+                            }}
+                            className="text-[9px] font-black text-emerald-400 hover:text-emerald-300 uppercase tracking-wider cursor-pointer"
+                            title="Calculate 20% annual discount"
+                          >
+                            Auto -20%
+                          </button>
+                        </div>
                         <input 
                           name="yearlyPrice" 
                           type="number" 
-                          value={calculateYearlyPrice(planMinutes)}
-                          readOnly
-                          className={`w-full border rounded-2xl px-6 py-4 focus:outline-none transition-all font-bold opacity-70 cursor-not-allowed ${
+                          min="0"
+                          step="1"
+                          required
+                          value={planYearlyPrice}
+                          onChange={(e) => setPlanYearlyPrice(e.target.value)}
+                          className={`w-full border rounded-2xl px-5 py-4 focus:outline-none focus:border-emerald-500 transition-all font-bold ${
                             theme === 'dark' ? 'bg-slate-950 border-white/10 text-white' : 'bg-slate-50 border-slate-200 text-slate-900'
                           }`} 
+                          placeholder="e.g. 470"
                         />
                       </div>
                     </div>
@@ -14832,10 +15028,11 @@ Return ONLY the fully updated script. Do not include any notes, intros, or markd
 
                   <div className="grid grid-cols-3 gap-6">
                     <div>
-                      <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest mb-2 ml-1">Minutes (at $0.45/min)</label>
+                      <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest mb-2 ml-1">Included Minutes</label>
                       <input 
                         name="mins" 
                         type="number" 
+                        min="0"
                         value={planMinutes}
                         onChange={(e) => setPlanMinutes(Number(e.target.value))}
                         required 

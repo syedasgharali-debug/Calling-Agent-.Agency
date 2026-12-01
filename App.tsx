@@ -83,7 +83,24 @@ const App: React.FC = () => {
     document.documentElement.classList.toggle('light', theme === 'light');
   }, [theme]);
 
-  const [plans, setPlans] = useState<Plan[]>(PLANS);
+  const [plans, setPlans] = useState<Plan[]>(() => {
+    try {
+      const savedPlans = localStorage.getItem('ca_subscription_plans_v2');
+      if (savedPlans) {
+        const parsed = JSON.parse(savedPlans);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          return parsed;
+        }
+      }
+    } catch (e) {}
+    return PLANS;
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('ca_subscription_plans_v2', JSON.stringify(plans));
+    } catch (e) {}
+  }, [plans]);
 
   const [coupons, setCoupons] = useState<Coupon[]>([
     { code: 'WELCOME10', discount: 10, type: 'percentage', expiry: '2026-12-31' }

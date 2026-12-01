@@ -16,10 +16,11 @@ const __filename = isESM ? fileURLToPath(import.meta.url) : path.resolve('server
 const __dirname = isESM ? path.dirname(__filename) : path.resolve();
 
 // Dynamic initialization of GoogleGenAI
-function getAI(customApiKey?: string) {
+function getAI(customApiKey?: string, apiVersion?: string) {
   const apiKey = customApiKey || process.env.GEMINI_API_KEY;
   return new GoogleGenAI({ 
     apiKey: apiKey || 'dummy-key',
+    ...(apiVersion ? { apiVersion } : {}),
     httpOptions: {
       headers: {
         'User-Agent': 'aistudio-build',
@@ -646,18 +647,17 @@ async function startServer() {
         return res.json({ text: fallbackResponse });
       }
 
-      console.log("[Gemini SDK Invoke] Calling generateContent utilizing gemini-2.5-flash model.");
+      console.log("[Gemini SDK Invoke] Calling generateContent utilizing gemini-4-hydrogen model.");
       const ai = getAI(resolvedApiKey);
 
       const response = await ai.models.generateContent({
-        model: 'gemini-2.5-flash',
+        model: 'gemini-4-hydrogen',
         contents: [
           ...(history || []),
           { role: 'user', parts: [{ text: message }] }
         ],
         config: {
           systemInstruction: systemInstruction || "You are CallingAgent, a professional customer support agent.",
-          temperature: 0.7,
         }
       });
       
@@ -680,10 +680,16 @@ async function startServer() {
     }
   });
 
+  // Server-side in-memory cache for natural TTS WAV audio so landing-page replays are instant
+  const ttsCache = new Map<string, { audio: string; mimeType: string }>();
+
   // Interactive Live Demo TTS Proxy
   app.post("/api/demo/tts", async (req, res) => {
     try {
       const { text, voiceName } = req.body;
+      if (!text || typeof text !== "string") {
+        return res.status(400).json({ error: "Text is required for TTS", audio: null });
+      }
       const elevenlabsKey = req.headers['xi-api-key'] || process.env.ELEVENLABS_API_KEY;
 
       const geminiVoices = ['Puck', 'Charon', 'Kore', 'Fenrir', 'Zephyr', 'Aoede'];
@@ -711,7 +717,7 @@ async function startServer() {
           if (response.ok) {
             const arrayBuffer = await response.arrayBuffer();
             const base64Audio = Buffer.from(arrayBuffer).toString('base64');
-            return res.json({ audio: base64Audio });
+            return res.json({ audio: base64Audio, mimeType: 'audio/mpeg' });
           } else {
             const errText = await response.text();
             console.error("ElevenLabs TTS endpoint failure:", errText);
@@ -721,7 +727,7 @@ async function startServer() {
         }
       }
 
-      // Fallback to Gemini Native Voice TTS
+      // High-fidelity Gemini 3.8 Native Human-Toned Voice TTS
       const clientApiKey = req.headers['x-gemini-api-key'] as string | undefined;
       const resolvedApiKey = clientApiKey || process.env.GEMINI_API_KEY;
 
@@ -729,33 +735,45 @@ async function startServer() {
         return res.json({ audio: null });
       }
 
-      const ai = getAI(resolvedApiKey);
-      let selectedVoice = voiceName || 'Aoede';
-      const allowedVoices = ['Puck', 'Charon', 'Kore', 'Fenrir', 'Aoede'];
+      // Map legacy Aoede -> Zephyr and validate against Gemini 3.8 prebuilt voices
+      let selectedVoice = voiceName === 'Aoede' ? 'Zephyr' : (voiceName || 'Zephyr');
+      const allowedVoices = ['Puck', 'Charon', 'Kore', 'Fenrir', 'Zephyr'];
       if (!allowedVoices.includes(selectedVoice)) {
-        selectedVoice = 'Aoede';
+        selectedVoice = 'Zephyr';
       }
 
-      let personaInstruction = "You are an elite, highly realistic human voice actor. Read the text with an incredibly natural, friendly, warm, conversational cadence, realistic pauses, and human sentence rhythm.";
-      
-      if (selectedVoice === 'Aoede') {
-        personaInstruction = "You are Sarah, a highly professional, sophisticated, and polished corporate voice actor. Read the text with perfect conversational rhythm, realistic pauses, and a clear, elegant, high-end business delivery.";
-      } else if (selectedVoice === 'Fenrir') {
-        personaInstruction = "You are David, a warm, calm, deeply patient and reassuring medical assistant. Read the text slowly, with smooth transitions, gentle empathy, and highly realistic, patient conversational pacing.";
-      } else if (selectedVoice === 'Puck') {
-        personaInstruction = "You are Marco, an exceptionally friendly, welcoming, and conversational hospitality host. Read the text with warm enthusiasm, a clear inviting smile in your tone, and highly natural conversational pauses.";
-      } else if (selectedVoice === 'Kore') {
-        personaInstruction = "You are Kore, a clear, confident, and professional logistics coordinator. Read the text with high clarity, precise pronunciation, and direct conversational pacing.";
-      } else if (selectedVoice === 'Charon') {
-        personaInstruction = "You are John, a calm, controlled, serious, and highly trustworthy fraud investigator. Read the text slowly, with high authority, reassuring confidence, and a steady, secure pace.";
+      const cacheKey = `${selectedVoice}:${text.trim()}`;
+      const cached = ttsCache.get(cacheKey);
+      if (cached) {
+        return res.json(cached);
       }
 
+      const personaStyles: Record<string, string> = {
+        Zephyr: "Warm, natural, friendly American female phone concierge speaking at a relaxed human pace with gentle conversational intonation, subtle breathing pauses, and a genuine welcoming smile — never robotic or flat",
+        Fenrir: "Calm, warm, empathetic American male healthcare coordinator speaking softly and reassuringly on a phone call with natural human pauses and caring conversational rhythm",
+        Puck: "Warm, upbeat, genuinely friendly hospitality host speaking naturally on the phone with lively conversational warmth, natural pauses, and authentic human charm",
+        Kore: "Clear, poised, warm American female logistics coordinator speaking naturally on a phone call with smooth conversational flow, friendly clarity, and human pacing",
+        Charon: "Calm, composed, reassuring American male banking security specialist speaking steadily and naturally on a phone call with trustworthy human warmth and clear cadence"
+      };
+
+      const ai = getAI(resolvedApiKey, 'v1beta');
       const response = await ai.models.generateContent({
-        model: "gemini-2.5-flash",
-        contents: [{ parts: [{ text: text }] }],
+        model: "gemini-3.8-flash-lite-tts",
+        contents: [
+          {
+            role: "user",
+            parts: [
+              {
+                text: text.trim(),
+                speechMetadata: {
+                  style: personaStyles[selectedVoice] || personaStyles.Zephyr,
+                },
+              },
+            ],
+          },
+        ],
         config: {
-          systemInstruction: personaInstruction,
-          responseModalities: [Modality.AUDIO],
+          responseModalities: ["AUDIO"],
           speechConfig: {
             voiceConfig: {
               prebuiltVoiceConfig: { voiceName: selectedVoice },
@@ -764,11 +782,23 @@ async function startServer() {
         },
       });
 
-      const base64Audio = response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
-      res.json({ audio: base64Audio || null });
-    } catch (error: any) {
-      console.error("Server /api/demo/tts error:", error);
+      const part = response.candidates?.[0]?.content?.parts?.[0];
+      const base64Audio = part?.inlineData?.data;
+      const mimeType = part?.inlineData?.mimeType || 'audio/wav';
+
+      if (base64Audio) {
+        if (ttsCache.size >= 60) {
+          const oldestKey = ttsCache.keys().next().value;
+          if (oldestKey) ttsCache.delete(oldestKey);
+        }
+        ttsCache.set(cacheKey, { audio: base64Audio, mimeType });
+        return res.json({ audio: base64Audio, mimeType });
+      }
+
       res.json({ audio: null });
+    } catch (error: any) {
+      console.error("Server /api/demo/tts error:", error?.message || error);
+      res.json({ audio: null, error: error?.message || "TTS generation failed" });
     }
   });
 
